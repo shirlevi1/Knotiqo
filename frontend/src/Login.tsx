@@ -281,19 +281,18 @@ export default function Login({ invitationToken }: { invitationToken?: string })
     if (user) {
         return (
             <main className="welcome-page" dir="rtl">
-                <header className="app-header app-header--workspace">
-                    <a className="wordmark" href="#workspace" lang="en">Knotiqo</a>
-                    <button
-                        className="ui-button ui-button--text"
-                        type="button"
-                        onClick={handleLogout}
-                        disabled={loading}
-                    >
-                        {loading ? "מתנתקים..." : "התנתקות"}
-                    </button>
-                </header>
-                {error && <p className="ui-error" role="alert">{error}</p>}
-                <WeddingWorkspace key={user.id} preferredWeddingId={joinedWeddingId} />
+                <WeddingWorkspace key={user.id} preferredWeddingId={joinedWeddingId} accountError={error}
+                    accountAction={
+                        <button
+                            className="ui-button ui-button--text"
+                            type="button"
+                            onClick={handleLogout}
+                            disabled={loading}
+                        >
+                            {loading ? "מתנתקים..." : "התנתקות"}
+                        </button>
+                    }
+                />
             </main>
         );
     }

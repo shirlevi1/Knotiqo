@@ -71,6 +71,8 @@ class CategoryEdit(EditableFieldsMixin, serializers.ModelSerializer):
 class SimulationInput(EditableFieldsMixin, serializers.Serializer):
     quote_id = JSONIntegerField(min_value=1, max_value=2**63 - 1)
     expected_guests = JSONIntegerField(min_value=1, max_value=2**53 - 1)
+    variant = JSONIntegerField(min_value=0, required=False)
+    revision = serializers.CharField(max_length=40, required=False)
 
 
 def budget_snapshot(wedding_id, budget):
@@ -187,9 +189,13 @@ class BudgetSimulation(WeddingBudgetView):
         selection = SimulationInput(data=request.data)
         selection.is_valid(raise_exception=True)
         guests = selection.validated_data["expected_guests"]
+        quote_id = selection.validated_data["quote_id"]
+        variant = selection.validated_data.get("variant")
+        revision = selection.validated_data.get("revision")
         result = compare_quotes_for_user(
             user=request.user, wedding_id=wedding_id, expected_guests=guests,
-            quote_ids=[selection.validated_data["quote_id"]],
+            quote_ids=[quote_id], variants={str(quote_id): variant} if variant is not None else None,
+            revisions={str(quote_id): revision} if revision else None,
         )["comparisons"][0]
         del result["difference_from_cheapest"], result["notes"]
         return Response({"expected_guests": guests, **result})

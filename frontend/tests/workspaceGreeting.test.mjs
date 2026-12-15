@@ -470,7 +470,14 @@ test("stages the sidebar and homepage, activates a tool and restores visibility 
     assert.ok(container.querySelector(".workspace-tools a[href$='/venues/compare']"));
     await navigate("#/weddings/1/vendors");
     assert.equal(container.querySelector(primary + " [aria-current]").hash, "#/weddings/1/vendors");
-    await navigate("#/weddings/1/tools");
+    const toolsLink = container.querySelector(".app-header--workspace .workspace-all-tools");
+    assert.equal(toolsLink.textContent.trim(), "כל הכלים");
+    assert.equal(toolsLink.hash, "#/weddings/1/tools");
+    assert.equal(container.querySelectorAll('a[href$="/tools"]').length, 1);
+    await navigate(toolsLink.hash);
+    assert.equal(toolsLink.getAttribute("aria-current"), "page");
+    assert.equal(writes.length, 0);
+    assert.equal(container.querySelector(primary + ' a[href$="/vendors"]'), null);
     const action = [...container.querySelectorAll(".planning-directory button")].find((node) => node.textContent.includes("ספקים והוצאות"));
     assert.ok(action);
     await act(async () => action.click());
@@ -484,4 +491,33 @@ test("stages the sidebar and homepage, activates a tool and restores visibility 
     await render();
     assert.ok(container.querySelector(primary + ' a[href$="/vendors"]'));
     assert.equal(writes.length, 1);
+});
+
+test("keeps one All Tools link in the header across wedding and account routes", async (t) => {
+    t.mock.method(globalThis, "fetch", async (url) => {
+        if (url === "/api/weddings/?include=memberships") return Response.json([wedding(1, []), wedding(2, [])]);
+        if (/\/(dates|options|upcoming)\//.test(url) || url.includes("/venues/")) return Response.json([]);
+        if (url.includes("/meetings/?")) return Response.json({ count: 0, results: [], first: null });
+        return Response.json({});
+    });
+    await render(1);
+    const directory = () => container.querySelector(".app-header--workspace .workspace-all-tools");
+    assert.equal(directory().hash, "#/weddings/1/tools");
+    for (const route of ["venues", "venues/compare", "journey", "guests", "guests/rsvp", "budget",
+        "budget/payments", "vendors", "meetings", "settings", "tools"]) {
+        await navigate("#/weddings/2/" + route);
+        assert.equal(directory().hash, "#/weddings/2/tools");
+        assert.equal(directory().getAttribute("aria-current"), route === "tools" ? "page" : null);
+        assert.equal(container.querySelectorAll('a[href$="/tools"]').length, 1);
+    }
+    for (const route of ["profile", "security"]) {
+        await navigate("#/account/" + route);
+        assert.equal(directory().hash, "#/weddings/2/tools");
+    }
+});
+
+test("omits the wedding-scoped All Tools link until an authorized wedding is available", async (t) => {
+    mockWeddings(t, []);
+    await render();
+    assert.equal(container.querySelector(".workspace-all-tools"), null);
 });

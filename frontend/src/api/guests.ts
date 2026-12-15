@@ -1,3 +1,4 @@
+import { saveXlsx, xlsxType } from "./xlsxDownload";
 import { getCsrfToken } from "./csrf";
 
 export const sides = { bride: "כלה", groom: "חתן", joint: "משותף", unassigned: "לא משויך" } as const;
@@ -145,20 +146,10 @@ export function guestsApi(weddingId: number) {
         async download(kind: "template" | "export", archive: Archive, signal: AbortSignal) {
             const query = kind === "export" && archive !== "active" ? `?archive=${archive}` : "";
             const response = await guestRequest(`${base}${kind}/${query}`, signal);
-            if (response.headers.get("Content-Type")?.split(";")[0] !== "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet") {
+            if (response.headers.get("Content-Type")?.split(";")[0] !== xlsxType) {
                 throw new GuestApiError("השרת לא החזיר קובץ Excel תקין.");
             }
-            const name = /filename="?([\w.-]+\.xlsx)"?(?:;|$)/i.exec(response.headers.get("Content-Disposition") ?? "")?.[1];
-            const blob = await response.blob();
-            signal.throwIfAborted();
-            const url = URL.createObjectURL(blob);
-            const link = document.createElement("a");
-            link.href = url;
-            link.download = name ?? (kind === "template" ? "knotiqo-guest-template.xlsx" : "knotiqo-guests.xlsx");
-            document.body.append(link);
-            link.click();
-            link.remove();
-            window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+            await saveXlsx(response, kind === "template" ? "knotiqo-guest-template.xlsx" : "knotiqo-guests.xlsx", signal);
         },
     };
 }

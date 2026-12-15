@@ -185,7 +185,7 @@ def cell_value(cell):
     return ["", "unsupported"]
 
 
-def read_workbook(upload):
+def read_workbook(upload, *, convert_cell=cell_value):
     if not upload.name.lower().endswith(".xlsx"):
         reject("file_extension", "unsupported_file")
     if not 0 < upload.size <= MAX_UPLOAD:
@@ -211,7 +211,7 @@ def read_workbook(upload):
                 for column, cell in enumerate(cells, 1):
                     if cell.value is None:
                         continue
-                    value, kind = cell_value(cell)
+                    value, kind = convert_cell(cell)
                     if "\x00" in value:
                         reject("cell_null_character", "invalid_workbook")
                     total_text += len(value)

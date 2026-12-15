@@ -1,24 +1,34 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import {
-    formatVenueMoney, venuesApi, VenueApiError, type ComparedQuote, type Venue,
+    formatVenueMoney, venuesApi, VenueApiError, type ComparedQuote, type ComparisonScenario, type Venue,
     type VenueComparison as Comparison, type VenueQuote,
 } from "../api/venues";
+import VenueExportButton from "./VenueExportButton";
+import VenueOfferDetails from "./VenueOfferDetails";
+import { offerDate, offerName, pricingIssue } from "./venueOfferFields";
 import { VenuePhoto } from "./VenueGallery";
 import "./VenueComparison.css";
 
 const minQuotes = 2;
 const maxQuotes = 4;
-const dateFormatter = new Intl.DateTimeFormat("he-IL", { timeZone: "UTC" });
 const countFormatter = new Intl.NumberFormat("he-IL");
-const formatDate = (date: string | null) => date ? dateFormatter.format(new Date(`${date}T00:00:00Z`)) : "טרם נקבע";
+const formatCount = (count: number | null) => count === null ? "לא ידוע" : countFormatter.format(count);
 
 const metrics: { label: string; value: (quote: ComparedQuote) => string; total?: boolean }[] = [
     { label: "מחיר לאורח", value: (quote) => formatVenueMoney(quote.price_per_guest) },
-    { label: "מינימום אורחים", value: (quote) => countFormatter.format(quote.minimum_guests) },
-    { label: "אורחים לחיוב", value: (quote) => countFormatter.format(quote.billable_guests) },
+    { label: "מינימום אורחים", value: (quote) => formatCount(quote.minimum_guests) },
+    { label: "אורחים לחיוב", value: (quote) => formatCount(quote.billable_guests) },
     { label: "עלות מנות", value: (quote) => formatVenueMoney(quote.meals_cost) },
-    { label: "עלויות נוספות", value: (quote) => formatVenueMoney(quote.additional_costs) },
-    { label: "עלות כוללת", value: (quote) => formatVenueMoney(quote.total_cost), total: true },
+    { label: "עלויות נוספות מרוכזות", value: (quote) => formatVenueMoney(quote.additional_costs) },
+    { label: "דמי אולם קבועים", value: (quote) => formatVenueMoney(quote.price_breakdown?.fixed_fee) },
+    { label: "תוספות לפי כללי המע״מ של ההצעה", value: (quote) => formatVenueMoney(quote.price_breakdown?.extras_before_vat) },
+    { label: "תוספות עם מע״מ כלול או פטור", value: (quote) => formatVenueMoney(quote.price_breakdown?.tax_final_extras) },
+    { label: "הנחה", value: (quote) => formatVenueMoney(quote.price_breakdown?.discount) },
+    { label: "מע״מ שנוסף בחישוב", value: (quote) => quote.price_breakdown?.vat_added != null
+        ? formatVenueMoney(quote.price_breakdown.vat_added) : "לא נוסף בחישוב" },
+    { label: "עלות כוללת", value: (quote) => quote.total_cost !== null
+        ? (quote.estimated ? "כ־" : "") + formatVenueMoney(quote.total_cost)
+        : quote.known_subtotal != null ? "חלקי · " + formatVenueMoney(quote.known_subtotal) : "אין די מידע", total: true },
     { label: "פער מהעלות הנמוכה ביותר", value: (quote) => formatVenueMoney(quote.difference_from_cheapest) },
 ];
 
@@ -26,21 +36,34 @@ type Entry = { venue: Venue; quotes: VenueQuote[] };
 
 function QuoteSummary({ quote, entries, cheapest }: { quote: ComparedQuote; entries: Entry[]; cheapest: boolean }) {
     const image = entries.find(({ venue }) => venue.id === quote.venue_id)?.venue.images.find((item) => item.is_primary);
+    const offer = savedOffer(quote, entries);
     return (
         <div className="comparison-quote-summary">
             <VenuePhoto url={image?.image_url} alt={image?.alt_text} />
             <h4><bdi>{quote.venue_name}</bdi></h4>
-            <p>הצעה מס׳ <bdi>{quote.quote_id}</bdi> · <bdi>{formatDate(quote.event_date)}</bdi></p>
+            <p><bdi>{offer ? offerName(offer) : "הצעה מס׳ " + quote.quote_id}</bdi> · <bdi>{offerDate(quote.event_date)}</bdi></p>
+            {quote.rate_label && <p>תעריף · {quote.rate_label}</p>}
+            {quote.estimated && <p>החישוב מבוסס גם על סכומים משוערים או טרם מאושרים.</p>}
+            {!!quote.pricing_issues?.length && <p>{quote.pricing_issues.map(pricingIssue).join(" · ")}</p>}
             {cheapest && <span className="comparison-lowest">העלות המחושבת הנמוכה ביותר</span>}
         </div>
     );
 }
 
+function savedOffer(quote: ComparedQuote, entries: Entry[]) {
+    return entries.find(({ venue }) => venue.id === quote.venue_id)?.quotes.find(({ id }) => id === quote.quote_id);
+}
+
 function ComparisonResults({ result, entries }: { result: Comparison; entries: Entry[] }) {
+    const offers = result.comparisons.flatMap((quote) => {
+        const offer = savedOffer(quote, entries);
+        return offer ? [offer] : [];
+    });
     return (
         <section className="comparison-results" aria-labelledby="comparison-results-title">
             <h3 id="comparison-results-title">תוצאות ההשוואה</h3>
             <p role="status">החישוב מבוסס על {countFormatter.format(result.expected_guests)} אורחים. הסימון מציין עלות בלבד. התאמת האולם ואיכותו אינן חלק מההשוואה.</p>
+            <p>כל אורח מחושב לפי תעריף מבוגר. סכומים חלקיים אינם מדורגים. תוספות לבחירה נכללות רק אם סימנתם אותן.</p>
             <table className="comparison-table" aria-labelledby="comparison-results-title">
                 <thead><tr>
                     <th scope="col">נתוני ההצעה</th>
@@ -52,29 +75,44 @@ function ComparisonResults({ result, entries }: { result: Comparison; entries: E
                 </tr></thead>
                 <tbody>
                     {metrics.map(({ label, value, total }) => (
+
                         <tr className={total ? "comparison-total" : undefined} key={label}>
                             <th scope="row">{label}</th>
                             {result.comparisons.map((quote) => (
                                 <td className={quote.quote_id === result.cheapest_quote_id ? "comparison-lowest-column" : undefined}
-                                    key={quote.quote_id}><bdi>{value(quote)}</bdi></td>
+                                    key={quote.quote_id}><bdi>{value(quote)}</bdi>
+                                    {result.comparisons.some((other) => value(other) !== value(quote)) &&
+                                        <small className="offer-difference">שונה בין ההצעות</small>}
+                                </td>
                             ))}
                         </tr>
                     ))}
+                    <tr><th scope="row">מה כלול ותנאי ההצעה</th>
+                        {result.comparisons.map((quote) => {
+                            const offer = savedOffer(quote, entries);
+                            return <td key={quote.quote_id}>{offer && <VenueOfferDetails offer={offer}
+                                alternatives={offers.filter(({ id }) => id !== offer.id)} />}</td>;
+                        })}
+                    </tr>
                 </tbody>
             </table>
             <ul className="comparison-cards">
-                {result.comparisons.map((quote) => (
-                    <li className={quote.quote_id === result.cheapest_quote_id ? "comparison-lowest-column" : undefined} key={quote.quote_id}>
+                {result.comparisons.map((quote) => {
+                    const offer = savedOffer(quote, entries);
+                    return <li className={quote.quote_id === result.cheapest_quote_id ? "comparison-lowest-column" : undefined} key={quote.quote_id}>
                         <QuoteSummary quote={quote} entries={entries} cheapest={quote.quote_id === result.cheapest_quote_id} />
                         <dl>
                             {metrics.map(({ label, value, total }) => (
                                 <div className={total ? "comparison-total" : undefined} key={label}>
-                                    <dt>{label}</dt><dd><bdi>{value(quote)}</bdi></dd>
+                                    <dt>{label}</dt><dd><bdi>{value(quote)}</bdi>
+                                        {result.comparisons.some((other) => value(other) !== value(quote)) &&
+                                            <small className="offer-difference">שונה בין ההצעות</small>}</dd>
                                 </div>
                             ))}
                         </dl>
-                    </li>
-                ))}
+                        {offer && <VenueOfferDetails offer={offer} alternatives={offers.filter(({ id }) => id !== offer.id)} />}
+                    </li>;
+                })}
             </ul>
         </section>
     );
@@ -84,11 +122,15 @@ export default function VenueComparison({ weddingId, entries, onClose }: {
     weddingId: number; entries: Entry[]; onClose: () => void;
 }) {
     const [guests, setGuests] = useState("");
-    const [selected, setSelected] = useState<number[]>([]);
+    type Slot = { venueId: string; quoteId: string; rate: string; upgrades: number[] };
+    const empty: Slot = { venueId: "", quoteId: "", rate: "", upgrades: [] };
+    const [slots, setSlots] = useState<Slot[]>([empty, empty]);
+    const selected = slots.flatMap(({ quoteId }) => quoteId ? [Number(quoteId)] : []);
     const [invalid, setInvalid] = useState<"guests" | "quotes" | null>(null);
     const [error, setError] = useState("");
     const [loading, setLoading] = useState(false);
     const [result, setResult] = useState<Comparison | null>(null);
+    const [exportScenario, setExportScenario] = useState<ComparisonScenario | null>(null);
     const request = useRef<AbortController | null>(null);
     const title = useRef<HTMLHeadingElement>(null);
     const guestsField = useRef<HTMLInputElement>(null);
@@ -105,17 +147,39 @@ export default function VenueComparison({ weddingId, entries, onClose }: {
         request.current = null;
         setLoading(false);
         setResult(null);
+        setExportScenario(null);
         setError("");
         setInvalid(null);
     }
 
-    function toggleQuote(id: number, checked: boolean) {
+    function tierAvailable(item: { min_guests?: number; max_guests?: number }, minimum: number | null, count: string) {
+        const billable = minimum && Number(count) > 0 ? Math.max(minimum, Number(count)) : null;
+        return billable === null || ((!item.min_guests || billable >= item.min_guests)
+            && (!item.max_guests || billable <= item.max_guests));
+    }
+
+    function changeGuests(value: string) {
         invalidate();
-        setSelected((current) => {
-            if (!checked) return current.filter((quoteId) => quoteId !== id);
-            if (current.length >= maxQuotes || current.includes(id)) return current;
-            return [...current, id];
-        });
+        setGuests(value);
+        setSlots((current) => current.map((slot) => {
+            const offer = entries.find(({ venue }) => String(venue.id) === slot.venueId)?.quotes
+                .find(({ id }) => String(id) === slot.quoteId);
+            if (!offer) return slot;
+            const rate = slot.rate !== "" ? offer.pricing?.variants?.[Number(slot.rate)] : undefined;
+            return {
+                ...slot,
+                rate: rate && !tierAvailable(rate, offer.minimum_guests, value) ? "" : slot.rate,
+                upgrades: slot.upgrades.filter((index) => {
+                    const item = offer.service_items?.[index];
+                    return item && tierAvailable(item, offer.minimum_guests, value);
+                }),
+            };
+        }));
+    }
+
+    function updateSlot(index: number, changes: Partial<Slot>) {
+        invalidate();
+        setSlots((current) => current.map((slot, position) => position === index ? { ...slot, ...changes } : slot));
     }
 
     async function submit(event: FormEvent<HTMLFormElement>) {
@@ -128,17 +192,34 @@ export default function VenueComparison({ weddingId, entries, onClose }: {
             guestsField.current?.focus();
             return;
         }
-        if (selected.length < minQuotes || selected.length > maxQuotes) {
+        if (selected.length < minQuotes || selected.length > maxQuotes || new Set(selected).size !== selected.length) {
             setInvalid("quotes");
-            options.current?.querySelector("input")?.focus();
+            options.current?.querySelector("select")?.focus();
             return;
         }
         const controller = new AbortController();
         request.current = controller;
         setLoading(true);
         try {
-            const comparison = await venuesApi(weddingId).compare(expected, selected, controller.signal);
-            if (!controller.signal.aborted) setResult(comparison);
+            const upgrades = Object.fromEntries(slots.filter((slot) => slot.quoteId && slot.upgrades.length)
+                .map((slot) => [slot.quoteId, slot.upgrades]));
+            const variants = Object.fromEntries(slots.filter((slot) => slot.quoteId && slot.rate !== "")
+                .map((slot) => [slot.quoteId, Number(slot.rate)]));
+            const selectedOffers = entries.flatMap(({ quotes }) => quotes.filter(({ id }) => selected.includes(id)));
+            const revisions = Object.fromEntries(selectedOffers
+                .filter((quote) => quote.title || Object.keys(quote.pricing ?? {}).length || quote.service_items?.length)
+                .map((quote) => [quote.id, quote.updated_at]));
+            const scenario: ComparisonScenario = {
+                expected_guests: expected, quote_ids: selected,
+                ...(Object.keys(upgrades).length ? { upgrades } : {}),
+                ...(Object.keys(variants).length ? { variants } : {}),
+                ...(Object.keys(revisions).length ? { revisions } : {}),
+            };
+            const comparison = await venuesApi(weddingId).compare(scenario, controller.signal);
+            if (!controller.signal.aborted) {
+                setResult(comparison);
+                setExportScenario({ ...scenario, revisions: Object.fromEntries(selectedOffers.map(({ id, updated_at }) => [id, updated_at])) });
+            }
         } catch (failure) {
             if (!controller.signal.aborted) setError(failure instanceof VenueApiError
                 ? failure.message : "החיבור לשרת נכשל. בדקו את החיבור ונסו שוב.");
@@ -160,25 +241,59 @@ export default function VenueComparison({ weddingId, entries, onClose }: {
                         <input ref={guestsField} className="ui-input" name="expected_guests"
                             type="number" min="1" step="1" inputMode="numeric" required dir="ltr" value={guests}
                             aria-invalid={invalid === "guests"} aria-describedby={invalid === "guests" ? "comparison-guests-error" : undefined}
-                            onChange={(event) => { invalidate(); setGuests(event.target.value); }} />
+                            onChange={(event) => changeGuests(event.target.value)} />
                     </label>
                     {invalid === "guests" && <p className="ui-error" id="comparison-guests-error" role="alert">הזינו מספר אורחים שלם וחיובי.</p>}
                     <fieldset ref={options} className="comparison-options" aria-describedby="comparison-selection">
                         <legend>בחרו בין 2 ל-4 הצעות מחיר</legend>
                         <p id="comparison-selection" role="status">נבחרו {selected.length} מתוך {maxQuotes}</p>
                         <div className="comparison-options-grid">
-                            {entries.flatMap(({ venue, quotes }) => quotes.map((quote) => {
-                                const checked = selected.includes(quote.id);
-                                return <label className="comparison-option" key={quote.id}>
-                                    <input type="checkbox" name="quote_ids" value={quote.id} checked={checked}
-                                        disabled={!checked && selected.length >= maxQuotes}
-                                        onChange={(event) => toggleQuote(quote.id, event.target.checked)} />
-                                    <span><strong><bdi>{venue.name}</bdi></strong>
-                                        <span>הצעה מס׳ <bdi>{quote.id}</bdi> · <bdi>{formatDate(quote.event_date)}</bdi></span>
-                                    </span>
-                                </label>;
-                            }))}
+                            {slots.map((slot, index) => {
+                                const entry = entries.find(({ venue }) => String(venue.id) === slot.venueId);
+                                const offer = entry?.quotes.find(({ id }) => String(id) === slot.quoteId);
+                                const title = "הצעה " + ["א׳", "ב׳", "ג׳", "ד׳"][index];
+                                return <fieldset className="comparison-option offer-slot" key={index}>
+                                    <legend>{title}</legend>
+                                    <label className="ui-field">אולם · {title}
+                                        <select className="ui-input" value={slot.venueId}
+                                            onChange={(event) => updateSlot(index, { ...empty, venueId: event.target.value })}>
+                                            <option value="">בחירת אולם</option>
+                                            {entries.filter(({ quotes }) => quotes.length).map(({ venue }) =>
+                                                <option key={venue.id} value={venue.id}>{venue.name}</option>)}
+                                        </select>
+                                    </label>
+                                    <label className="ui-field">בחירת {title}
+                                        <select className="ui-input" disabled={!entry} value={slot.quoteId}
+                                            onChange={(event) => updateSlot(index, { quoteId: event.target.value, rate: "", upgrades: [] })}>
+                                            <option value="">בחירת הצעה</option>
+                                            {entry?.quotes.map((quote) => <option key={quote.id} value={quote.id}
+                                                disabled={slots.some((other, position) => position !== index && other.quoteId === String(quote.id))}>
+                                                {offerName(quote)} · #{quote.id} · {offerDate(quote.event_date)}{quote.is_archived ? " · ארכיון" : ""}
+                                            </option>)}
+                                        </select>
+                                    </label>
+                                    {!!offer?.pricing?.variants?.length && <label className="ui-field">חלופת מחיר
+                                        <select className="ui-input" value={slot.rate} onChange={(event) => updateSlot(index, { rate: event.target.value })}>
+                                            <option value="">לפי תנאי ההצעה והתרחיש</option>
+                                            {offer.pricing.variants.map((rate, position) => <option key={position} value={position}
+                                                disabled={!tierAvailable(rate, offer.minimum_guests, guests)}>{rate.label}</option>)}
+                                        </select>
+                                    </label>}
+                                    {offer?.service_items?.map((item, position) => item.status === "optional" && item.price != null
+                                        && (item.unit === "fixed" || item.unit === "per_guest" || (item.unit === "per_unit" && item.quantity != null))
+                                        && <label key={position}><input type="checkbox" checked={slot.upgrades.includes(position)}
+                                            disabled={!tierAvailable(item, offer.minimum_guests, guests)}
+                                            onChange={(event) => updateSlot(index, { upgrades: event.target.checked
+                                                ? [...slot.upgrades, position] : slot.upgrades.filter((value) => value !== position) })} />
+                                            {item.name} · {formatVenueMoney(item.price)}</label>)}
+                                    {index >= minQuotes && <button className="ui-button ui-button--text" type="button"
+                                        onClick={() => { invalidate(); setSlots(slots.filter((_, position) => position !== index)); }}>
+                                        הסרת {title}</button>}
+                                </fieldset>;
+                            })}
                         </div>
+                        {slots.length < maxQuotes && slots.length < quoteCount && <button type="button" className="ui-button ui-button--text"
+                            onClick={() => { invalidate(); setSlots([...slots, empty]); }}>הוספת הצעה להשוואה</button>}
                     </fieldset>
                     {invalid === "quotes" && <p className="ui-error" role="alert">בחרו בין 2 ל־4 הצעות שונות.</p>}
                     <button type="submit" className="ui-button" disabled={loading}>השוו הצעות</button>
@@ -186,7 +301,12 @@ export default function VenueComparison({ weddingId, entries, onClose }: {
                     {error && <p className="ui-error" role="alert">{error}</p>}
                 </form>
             )}
-            {result && <ComparisonResults result={result} entries={entries} />}
+            {result && exportScenario && <>
+                <div className="venue-management-actions">
+                    <VenueExportButton weddingId={weddingId} scenario={exportScenario} label="ייצוא השוואה לאקסל" />
+                </div>
+                <ComparisonResults result={result} entries={entries} />
+            </>}
         </section>
     );
 }

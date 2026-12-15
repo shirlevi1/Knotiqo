@@ -82,25 +82,44 @@ class VenueQuote(models.Model):
         related_name="quotes",
     )
 
+    class Status(models.TextChoices):
+        DRAFT = "draft"
+        RECEIVED = "received"
+        NEGOTIATING = "negotiating"
+        SHORTLISTED = "shortlisted"
+        SELECTED = "selected"
+        REJECTED = "rejected"
+        EXPIRED = "expired"
+
+    title = models.CharField(max_length=150, blank=True, default="")
+    proposal_date = models.DateField(null=True, blank=True)
+    expires_on = models.DateField(null=True, blank=True)
+    season = models.CharField(max_length=80, blank=True, default="")
+    guest_count = models.PositiveIntegerField(null=True, blank=True, validators=[MinValueValidator(1)])
+    status = models.CharField(max_length=20, choices=Status.choices, default=Status.DRAFT)
+    is_preferred = models.BooleanField(default=False)
+    is_archived = models.BooleanField(default=False)
+    pricing = models.JSONField(default=dict, blank=True)
+    service_items = models.JSONField(default=list, blank=True)
+    installments = models.JSONField(default=list, blank=True)
+    terms = models.JSONField(default=dict, blank=True)
+
     event_date = models.DateField(
         null=True,
         blank=True,
     )
 
     price_per_guest = models.DecimalField(
-        max_digits=10,
-        decimal_places=2,
+        max_digits=10, decimal_places=2, null=True, blank=True,
         validators=[MinValueValidator(0)],
     )
 
     minimum_guests = models.PositiveIntegerField(
-        validators=[MinValueValidator(1)],
+        null=True, blank=True, validators=[MinValueValidator(1)],
     )
 
     additional_costs = models.DecimalField(
-        max_digits=12,
-        decimal_places=2,
-        default=0,
+        max_digits=12, decimal_places=2, default=0, null=True, blank=True,
         validators=[MinValueValidator(0)],
     )
 
@@ -118,6 +137,15 @@ class VenueQuote(models.Model):
             models.CheckConstraint(condition=models.Q(price_per_guest__gte=0), name="quote_nonnegative_price"),
             models.CheckConstraint(condition=models.Q(additional_costs__gte=0), name="quote_nonnegative_costs"),
             models.CheckConstraint(condition=models.Q(minimum_guests__gte=1), name="quote_positive_minimum_guests"),
+            models.CheckConstraint(
+                condition=models.Q(guest_count__isnull=True) | models.Q(guest_count__gte=1),
+                name="quote_positive_guest_count",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(proposal_date__isnull=True) | models.Q(expires_on__isnull=True)
+                | models.Q(expires_on__gte=models.F("proposal_date")),
+                name="quote_expiration_after_proposal",
+            ),
         ]
 class VenueImage(models.Model):
     venue = models.ForeignKey(Venue, on_delete=models.CASCADE, related_name="images")

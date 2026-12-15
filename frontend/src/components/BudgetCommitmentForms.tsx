@@ -1,6 +1,8 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { paymentPhases, type BudgetCategory, type Expense, type ExpenseInput, type Payment, type PaymentInput, type Phase } from "../api/budget";
-import { venuesApi, type Venue } from "../api/venues";
+import { venuesApi, type Venue, type VenueQuote } from "../api/venues";
+
+import { offerName } from "./venueOfferFields";
 
 const moneyPattern = "[0-9]{1,10}([.,][0-9]{1,2})?";
 const text = (data: FormData, key: string) => String(data.get(key) ?? "").trim();
@@ -26,6 +28,20 @@ export function ExpenseForm({ weddingId, expense, categories, busy, cancel, save
 }) {
     const [venues, setVenues] = useState<Venue[] | null>(null);
     const [failed, setFailed] = useState(false);
+    const [venueId, setVenueId] = useState(expense?.venue_id ?? null);
+    const [quoteId, setQuoteId] = useState(expense?.venue_quote_id ?? null);
+    const [quotes, setQuotes] = useState<VenueQuote[] | null>(null);
+    const [quoteFailed, setQuoteFailed] = useState(false);
+    useEffect(() => {
+        if (venueId === null) return;
+        const controller = new AbortController();
+        void venuesApi(weddingId).quotes(venueId, controller.signal).then((items) => {
+            if (!controller.signal.aborted) setQuotes(items);
+        }).catch(() => {
+            if (!controller.signal.aborted) setQuoteFailed(true);
+        });
+        return () => controller.abort();
+    }, [venueId, weddingId]);
     useEffect(() => {
         const controller = new AbortController();
         void venuesApi(weddingId).list(controller.signal).then((items) => {
@@ -41,6 +57,7 @@ export function ExpenseForm({ weddingId, expense, categories, busy, cancel, save
         const data = new FormData(event.currentTarget);
         const selectedVenue = data.has("venue_id") ? Number(text(data, "venue_id")) || null : expense?.venue_id ?? null;
         save({ name: text(data, "name"), category_id: Number(text(data, "category_id")), venue_id: selectedVenue,
+            ...(quoteId !== null || expense?.venue_quote_id != null ? { venue_quote_id: quoteId } : {}),
             supplier_name: text(data, "supplier_name"), committed_cost: money(data, "committed_cost") });
     }
 
@@ -53,12 +70,27 @@ export function ExpenseForm({ weddingId, expense, categories, busy, cancel, save
             </select></label>
             <label className="ui-field">שם ספק (אופציונלי)<input name="supplier_name" className="ui-input" maxLength={100} defaultValue={expense?.supplier_name} /></label>
             <label className="ui-field">אולם מקושר (אופציונלי)<select name="venue_id" className="ui-input"
-                defaultValue={expense?.venue_id ?? ""} disabled={!venues}>
+                value={venueId ?? ""} disabled={!venues} onChange={(event) => {
+                    setVenueId(Number(event.target.value) || null);
+                    setQuoteId(null);
+                    setQuotes(null);
+                    setQuoteFailed(false);
+                }}>
                 <option value="">{!venues && !failed ? "טוענים אולמות…" : "ללא אולם מקושר"}</option>
                 {expense?.venue_id && !venues?.some(({ id }) => id === expense.venue_id)
                     && <option value={expense.venue_id}>{expense.venue_name}</option>}
                 {venues?.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
             </select></label>
+            {venueId !== null && <label className="ui-field">הצעת אולם מקושרת (אופציונלי)
+                <select className="ui-input" value={quoteId ?? ""} disabled={!quotes}
+                    onChange={(event) => setQuoteId(Number(event.target.value) || null)}>
+                    <option value="">{quotes || quoteFailed ? "ללא הצעה מקושרת" : "טוענים הצעות…"}</option>
+                    {quoteId !== null && !quotes?.some(({ id }) => id === quoteId) &&
+                        <option value={quoteId}>{expense?.venue_quote_title || "הצעה מס׳ " + quoteId}</option>}
+                    {quotes?.map((quote) => <option key={quote.id} value={quote.id}>{offerName(quote)} · #{quote.id}</option>)}
+                </select>
+            </label>}
+            {quoteFailed && <p role="status">לא ניתן לטעון הצעות לאולם. אפשר לשמור את יתר הפרטים.</p>}
             {failed && <p role="status">לא ניתן לטעון את רשימת האולמות. אפשר לשמור את יתר הפרטים.</p>}
             <MoneyField name="committed_cost" label="עלות התחייבות בש״ח" value={expense?.committed_cost} required />
         </fieldset>

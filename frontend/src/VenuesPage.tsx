@@ -1,13 +1,20 @@
 import { AppointmentLink, MeetingTime } from "./MeetingSummaries";
 import { useUpcomingMeetings } from "./useUpcomingMeetings";
-import { useEffect, useRef, useState } from "react";
-import { formatVenueMoney, venuesApi, VenueApiError, venueStatuses, type Venue, type VenueQuote } from "./api/venues";
-import { QuoteForm, VenueForm } from "./components/VenueForms";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { formatVenueMoney, venuesApi, VenueApiError, venueStatuses, offerStatuses, type QuoteInput, type Venue, type VenueQuote } from "./api/venues";
+import { VenueForm } from "./components/VenueForms";
+import VenueExportButton from "./components/VenueExportButton";
+import { venueTemplateUrl } from "./api/venueImport";
+import VenueOfferForm from "./components/VenueOfferForm";
+import VenueOfferDetails from "./components/VenueOfferDetails";
+import { offerDate, offerName } from "./components/venueOfferFields";
 import VenueComparison from "./components/VenueComparison";
 import VenueGallery, { VenuePhoto } from "./components/VenueGallery";
 import "./VenuesPage.css";
 
-type Entry = { venue: Venue; quotes: VenueQuote[] };
+const VenueImportWizard = lazy(() => import("./components/VenueImportWizard"));
+
+type Entry = { venue: Venue; quotes: VenueQuote[]; quoteError?: string };
 type Editor = { kind: "venue"; venue?: Venue } | { kind: "quote"; venueId: number; quote?: VenueQuote };
 type Removal = { venue: Venue; quote?: VenueQuote };
 
@@ -55,6 +62,7 @@ function WeddingVenues({ weddingId, weddingName, initialVenueId, initialComparis
     const [error, setError] = useState("");
     const [success, setSuccess] = useState("");
     const [attempt, setAttempt] = useState(0);
+    const [importing, setImporting] = useState(false);
     const [selectedId, setSelectedId] = useState<number | null>(initialVenueId ?? null);
     const [comparing, setComparing] = useState(initialComparison);
     const [editor, setEditor] = useState<Editor | null>(null);
@@ -77,10 +85,10 @@ function WeddingVenues({ weddingId, weddingName, initialVenueId, initialComparis
     }, []);
 
     useEffect(() => {
-        if (!editor && !removal && !comparing) {
+        if (!editor && !removal && !comparing && !importing) {
             (selectedId === null ? heading.current : detailHeading.current)?.focus();
         }
-    }, [selectedId, editor, removal, comparing]);
+    }, [selectedId, editor, removal, comparing, importing]);
 
     useEffect(() => {
         const controller = new AbortController();
@@ -90,12 +98,19 @@ function WeddingVenues({ weddingId, weddingName, initialVenueId, initialComparis
             setError("");
             try {
                 const venues = await scopedApi.list(controller.signal);
-                const entries = await Promise.all(venues.map(async (venue) => ({
-                    venue, quotes: await scopedApi.quotes(venue.id, controller.signal),
-                })));
+                const entries = await Promise.all(venues.map(async (venue): Promise<Entry> => {
+                    try {
+                        return { venue, quotes: await scopedApi.quotes(venue.id, controller.signal) };
+                    } catch (failure) {
+                        return { venue, quotes: [], quoteError: message(failure) };
+                    }
+                }));
                 if (!controller.signal.aborted) setRows(entries);
             } catch (failure) {
-                if (!controller.signal.aborted) setError(message(failure));
+                if (!controller.signal.aborted) {
+                    setRows([]);
+                    setError(message(failure));
+                }
             } finally {
                 if (!controller.signal.aborted) setLoading(false);
             }
@@ -147,6 +162,20 @@ function WeddingVenues({ weddingId, weddingName, initialVenueId, initialComparis
         } catch (failure) { setError(message(failure)); }
     }
 
+    async function changeOffer(venueId: number, quoteId: number, changes?: Partial<QuoteInput>) {
+        try {
+            await mutate((signal) => changes
+                ? api.saveQuote(venueId, changes, signal, quoteId)
+                : api.duplicateQuote(venueId, quoteId, signal), (saved) => {
+                setRows((current) => current.map((row) => row.venue.id !== venueId ? row : {
+                    ...row, quotes: changes ? row.quotes.map((item) => item.id === saved.id ? saved : item)
+                        : [...row.quotes, saved],
+                }));
+                setSuccess(changes ? "ההצעה עודכנה." : "נוצר עותק עצמאי של ההצעה.");
+            });
+        } catch (failure) { setError(message(failure)); }
+    }
+
     const filtered = rows.filter(({ venue }) => (!status || venue.status === status)
         && (!favoritesOnly || venue.is_favorite)
         && `${venue.name} ${venue.location}`.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()));
@@ -161,17 +190,35 @@ function WeddingVenues({ weddingId, weddingName, initialVenueId, initialComparis
             </header>
             {success && <p className="ui-panel ui-state ui-status" role="status">{success}</p>}
             {error && !removal && <p className="ui-error" role="alert">{error}</p>}
-            {!comparing && <div className="venue-management-actions">
-                <button className="ui-button" type="button" disabled={busy || loading} onClick={() => {
+            {!loading && selectedId !== null && !selected && !error &&
+                <p className="ui-error" role="alert">האולם אינו זמין בחתונה הזו. רעננו את הרשימה.</p>}
+            {comparing && rows.some(({ quoteError }) => quoteError) &&
+                <p className="ui-error" role="alert">חלק מההצעות לא נטענו. חזרו לרשימת האולמות ורעננו אותה.</p>}
+            {!comparing && !importing && <div className="venue-management-actions">
+                <button className="ui-button" type="button" disabled={busy || loading || !!editor} onClick={() => {
                     setEditor({ kind: "venue" }); setSuccess("");
                 }}>הוספת אולם</button>
                 <button className="ui-button ui-button--secondary" type="button" disabled={busy || loading}
                     onClick={() => { closeEditor(); setAttempt((value) => value + 1); }}>רענון הרשימה</button>
                 <button className="ui-button ui-button--secondary" type="button" disabled={busy || loading || !!editor}
                     onClick={() => setComparing(true)}>השוואת אולמות</button>
+                <a className="ui-button ui-button--secondary" href={venueTemplateUrl(weddingId)} download>
+                    הורדת תבנית הצעות מחיר
+                </a>
+                <button className="ui-button ui-button--secondary" type="button" disabled={busy || loading || !!editor}
+                    onClick={() => { setError(""); setSuccess(""); setImporting(true); }}>ייבוא הצעות מאקסל</button>
+                <VenueExportButton weddingId={weddingId} label="ייצוא כל ההצעות לאקסל"
+                    disabled={loading || !rows.some(({ quotes }) => quotes.length)} />
+                {!loading && !rows.some(({ quotes, quoteError }) => quotes.length || quoteError) && <p>אפשר לייצא לאחר שמירת הצעת מחיר.</p>}
             </div>}
 
-            {loading ? <p className="ui-status ui-status--loading" role="status">טוענים אולמות והצעות מחיר…</p>
+            {importing ? <Suspense fallback={<p className="ui-status" role="status">טוענים את הייבוא…</p>}>
+                <VenueImportWizard weddingId={weddingId} onClose={() => setImporting(false)}
+                onImported={(result) => {
+                    setImporting(false);
+                    setAttempt((value) => value + 1);
+                    setSuccess(`הייבוא הסתיים. נוצרו ${result.venues_created} אולמות ו־${result.offers_created} הצעות. עודכנו ${result.offers_updated} הצעות.`);
+                }} /></Suspense> : loading ? <p className="ui-status ui-status--loading" role="status">טוענים אולמות והצעות מחיר…</p>
                 : comparing ? <VenueComparison weddingId={weddingId} entries={rows} onClose={() => {
                     if (initialComparison) window.location.hash = `/weddings/${weddingId}/venues`;
                     setComparing(false);
@@ -187,9 +234,9 @@ function WeddingVenues({ weddingId, weddingName, initialVenueId, initialComparis
                             });
                         }} />}
 
-                    {selected && !editor ? (
+                    {selected && editor?.kind !== "venue" ? (
                         <section className="venue-detail ui-card" aria-labelledby="venue-detail-title">
-                            <button className="ui-button ui-button--text" type="button" disabled={busy} onClick={() => { if (initialVenueId) window.location.assign(`#/weddings/${weddingId}/venues`); setSelectedId(null); }}>חזרה לאולמות</button>
+                            <button className="ui-button ui-button--text" type="button" disabled={busy} onClick={() => { closeEditor(); if (initialVenueId) window.location.assign(`#/weddings/${weddingId}/venues`); setSelectedId(null); }}>חזרה לאולמות</button>
                             <h2 id="venue-detail-title" ref={detailHeading} tabIndex={-1}><bdi>{selected.venue.name}</bdi></h2>
                             <dl className="venue-management-facts">
                                 <dt>מיקום</dt><dd>{selected.venue.location || "לא הוזן"}</dd>
@@ -201,30 +248,68 @@ function WeddingVenues({ weddingId, weddingName, initialVenueId, initialComparis
                             </dl>
                             {selected.venue.description && <p className="venue-notes">{selected.venue.description}</p>}
                             {selected.venue.notes && <p className="venue-notes">{selected.venue.notes}</p>}
-                            <VenueGallery key={selected.venue.id} weddingId={weddingId} venue={selected.venue}
+                            {editor?.kind !== "quote" && <VenueGallery key={selected.venue.id} weddingId={weddingId} venue={selected.venue}
                                 onUpdate={(venue) => setRows((current) => current.map((row) =>
-                                    row.venue.id === venue.id ? { ...row, venue } : row))} />
+                                    row.venue.id === venue.id ? { ...row, venue } : row))} />}
                             <AppointmentLink weddingId={weddingId} kind="venue" id={selected.venue.id}
                                 state={upcoming} upcoming={nextByVenue.get(selected.venue.id)} />
-                            <h3>הצעות מחיר</h3>
-                            <button className="ui-button" type="button" disabled={busy} onClick={() => {
-                                setEditor({ kind: "quote", venueId: selected.venue.id });
-                            }}>הוספת הצעת מחיר</button>
-                            {!selected.quotes.length && <p>עדיין אין הצעות מחיר לאולם הזה.</p>}
-                            <ul className="venue-quote-list">
-                                {selected.quotes.map((quote) => (
+                            <div className="venue-management-actions">
+                                <h3>הצעות מחיר</h3>
+                                <button className="ui-button" type="button" disabled={busy || !!editor || !!selected.quoteError} onClick={() => {
+                                    setSuccess("");
+                                    setEditor({ kind: "quote", venueId: selected.venue.id });
+                                }}>הוספת הצעת מחיר</button>
+                                <button className="ui-button ui-button--secondary" type="button" disabled={busy || !!editor}
+                                    onClick={() => setComparing(true)}>השוואת הצעות</button>
+                                <VenueExportButton key={selected.venue.id} weddingId={weddingId} venueId={selected.venue.id}
+                                    disabled={!selected.quotes.length} label="ייצוא הצעות האולם לאקסל" />
+                            </div>
+                            {selected.quoteError && <p className="ui-error" role="alert">{selected.quoteError}</p>}
+                            {!selected.quoteError && !selected.quotes.length && <p>עדיין אין הצעות מחיר לאולם הזה.</p>}
+                            {editor?.kind === "quote" && editor.venueId === selected.venue.id && <VenueOfferForm key={`quote-${editor.venueId}-${editor.quote?.id ?? "new"}`}
+                                initial={editor.quote} onCancel={closeEditor} onSave={async (input) => {
+                                    await mutate((signal) => api.saveQuote(editor.venueId, input, signal, editor.quote?.id), (saved) => {
+                                        setRows((current) => current.map((row) => row.venue.id === editor.venueId ? {
+                                            ...row, quotes: editor.quote
+                                                ? row.quotes.map((quote) => quote.id === saved.id ? saved : quote)
+                                                : [...row.quotes, saved],
+                                        } : row));
+                                        closeEditor(); setSuccess("הצעת המחיר נשמרה.");
+                                    });
+                                }} />}
+                            <ul className="venue-quote-list" hidden={editor?.kind === "quote"}>
+                                {[...selected.quotes].sort((a, b) => Number(!!a.is_archived) - Number(!!b.is_archived)
+                                    || Number(!!b.is_preferred) - Number(!!a.is_preferred) || b.id - a.id).map((quote) => (
                                     <li className="ui-panel" key={quote.id}>
+                                        <h4><bdi>{offerName(quote)}</bdi></h4>
+                                        <p>{quote.is_archived ? "בארכיון" : offerStatuses[quote.status ?? "draft"]}
+                                            {quote.is_preferred && " · הצעה מועדפת"}</p>
                                         <dl className="venue-management-facts">
-                                            <dt>תאריך האירוע</dt><dd>{quote.event_date ? new Intl.DateTimeFormat("he-IL").format(new Date(`${quote.event_date}T00:00:00`)) : "טרם נקבע"}</dd>
+                                            <dt>תאריך האירוע</dt><dd>{offerDate(quote.event_date)}</dd>
                                             <dt>מחיר לאורח</dt><dd><bdi>{formatVenueMoney(quote.price_per_guest)}</bdi></dd>
-                                            <dt>מינימום אורחים</dt><dd>{quote.minimum_guests}</dd>
+                                            <dt>מינימום אורחים</dt><dd>{quote.minimum_guests ?? "לא ידוע"}</dd>
                                             <dt>עלויות נוספות</dt><dd><bdi>{formatVenueMoney(quote.additional_costs)}</bdi></dd>
                                         </dl>
-                                        {quote.notes && <p className="venue-notes">{quote.notes}</p>}
+                                        {!!quote.service_items?.length && <p>
+                                            {quote.service_items.filter(({ status }) => status === "included").length} פריטים כלולים ·{" "}
+                                            {quote.service_items.filter(({ status }) => status === "extra_cost").length} חיובים נפרדים
+                                        </p>}
+                                        <VenueOfferDetails offer={quote} />
                                         <div className="venue-management-actions">
-                                            <button className="ui-button ui-button--secondary" type="button" disabled={busy} onClick={() => {
+                                            <button className="ui-button ui-button--secondary" type="button" disabled={busy || !!editor} onClick={() => {
                                                 setEditor({ kind: "quote", venueId: selected.venue.id, quote });
                                             }}>עריכת הצעה</button>
+                                            <VenueExportButton weddingId={weddingId} venueId={selected.venue.id} quoteId={quote.id}
+                                                label="ייצוא הצעה לאקסל" />
+                                            <button className="ui-button ui-button--secondary" type="button" disabled={busy}
+                                                onClick={() => void changeOffer(selected.venue.id, quote.id)}>שכפול הצעה</button>
+                                            <button className="ui-button ui-button--text" type="button" disabled={busy}
+                                                aria-pressed={!!quote.is_preferred}
+                                                onClick={() => void changeOffer(selected.venue.id, quote.id, { is_preferred: !quote.is_preferred })}>
+                                                {quote.is_preferred ? "הסרה מהמועדפות" : "סימון כמועדפת"}</button>
+                                            <button className="ui-button ui-button--text" type="button" disabled={busy}
+                                                onClick={() => void changeOffer(selected.venue.id, quote.id, { is_archived: !quote.is_archived })}>
+                                                {quote.is_archived ? "החזרה מהארכיון" : "העברה לארכיון"}</button>
                                             <button className="ui-button ui-button--text" type="button" disabled={busy}
                                                 onClick={() => { setError(""); setRemoval({ venue: selected.venue, quote }); }}>מחיקת הצעה</button>
                                         </div>
@@ -247,7 +332,7 @@ function WeddingVenues({ weddingId, weddingName, initialVenueId, initialComparis
                                 <p>{rows.length ? "נסו לשנות את החיפוש או הסינון." : "הוסיפו אולם כדי לשמור פרטים והצעות מחיר ולתכנן יחד."}</p>
                             </div>}
                             <ul className="venue-management-cards">
-                                {filtered.map(({ venue, quotes }) => {
+                                {filtered.map(({ venue, quotes, quoteError }) => {
                                     const upcomingMeeting = nextByVenue.get(venue.id);
                                     const cover = venue.images.find((image) => image.is_primary) ?? venue.images[0];
                                     return (
@@ -258,7 +343,10 @@ function WeddingVenues({ weddingId, weddingName, initialVenueId, initialComparis
                                         {upcomingMeeting && <p className="venue-card-meeting">פגישה קרובה · <MeetingTime meeting={upcomingMeeting} /></p>}
                                         {venue.location && <p>{venue.location}</p>}
                                         {venue.capacity !== null && <p>קיבולת · {venue.capacity.toLocaleString("he-IL")} אורחים</p>}
-                                        {quotes.length > 0 && <p>הצעה אחרונה · <bdi>{formatVenueMoney(quotes.at(-1)!.price_per_guest)}</bdi> לאורח</p>}
+                                        {quoteError && <p className="ui-error">{quoteError}</p>}
+                                        {quotes.length > 0 && <p>{quotes.length} הצעות מחיר שמורות</p>}
+                                        {quotes.at(-1)?.price_per_guest != null &&
+                                            <p>תעריף בסיס בהצעה האחרונה · <bdi>{formatVenueMoney(quotes.at(-1)?.price_per_guest)}</bdi> לאורח</p>}
                                         <div className="venue-management-actions">
                                             <button className="ui-button ui-button--secondary" type="button" disabled={busy}
                                                 aria-pressed={venue.is_favorite} aria-label={`מועדף: ${venue.name}`}
@@ -276,17 +364,7 @@ function WeddingVenues({ weddingId, weddingName, initialVenueId, initialComparis
                             </ul>
                         </>
                     )}
-                    {editor?.kind === "quote" && <QuoteForm key={`quote-${editor.venueId}-${editor.quote?.id ?? "new"}`}
-                        initial={editor.quote} onCancel={closeEditor} onSave={async (input) => {
-                            await mutate((signal) => api.saveQuote(editor.venueId, input, signal, editor.quote?.id), (saved) => {
-                                setRows((current) => current.map((row) => row.venue.id === editor.venueId ? {
-                                    ...row, quotes: editor.quote
-                                        ? row.quotes.map((quote) => quote.id === saved.id ? saved : quote)
-                                        : [...row.quotes, saved],
-                                } : row));
-                                closeEditor(); setSuccess("הצעת המחיר נשמרה.");
-                            });
-                        }} />}
+
                 </>
             )}
             {removal && <DeleteDialog removal={removal} busy={busy} error={error} onClose={() => { setRemoval(null); setError(""); }}

@@ -3,7 +3,7 @@
 `POST /api/weddings/<wedding_id>/venues/compare/`
 
 Send JSON with the authenticated session cookie and the usual Django CSRF
-header. The request accepts exactly two fields, with a 4 KiB body limit.
+header. The request has a 4 KiB body limit.
 
 ```json
 {"expected_guests": 280, "quote_ids": [1, 2]}
@@ -13,6 +13,14 @@ header. The request accepts exactly two fields, with a 4 KiB body limit.
 2–4 distinct positive integer IDs within the signed PostgreSQL bigint range.
 Each quote must belong to the wedding in the URL. Multiple quotes for the
 same venue are allowed.
+
+Optional scenario objects use quote IDs as string keys.
+
+| Key | Value for a selected quote |
+| --- | --- |
+| `variants` | Zero-based index of an explicitly selected pricing variant |
+| `upgrades` | Distinct zero-based indices of selected optional services, up to 100 per quote within the body limit |
+| `revisions` | Offer `updated_at` timestamp from the last read. A stale timestamp returns 400. Send it when selecting variants or services by position. |
 
 ## HTTP 200 response
 
@@ -54,17 +62,38 @@ same venue are allowed.
 }
 ```
 
-Dates use `YYYY-MM-DD` or `null`. Monetary fields are decimal strings with
-exactly two fractional digits. Billable guests are the greater of expected
-guests and the quote minimum. Meals cost is billable guests multiplied by the
-saved price per guest. Total cost adds the saved additional costs.
+Dates use `YYYY-MM-DD` or `null`. Monetary fields are decimal strings
+with two fractional digits or `null` when unavailable. The response preserves
+the legacy shape for complete quotes that use the original calculation.
 
-Rows sort by total cost and then by quote ID, both ascending. The first row
-supplies `cheapest_quote_id`. Equal lowest totals all have a difference of
-`"0.00"`. The label describes the lowest calculated cost among the submitted
-quotes. Venue suitability is outside the comparison. Calculations use only
-saved prices and additional costs, with no inferred taxes, discounts, or fees.
-The request does not write venue or quote records.
+An explicit variant overrides date matching. Otherwise matching variants are considered in order of specificity for the saved event date: an exact date, then an inclusive date range, then a weekday group. A range can optionally be restricted by weekday. Ambiguous variants require an explicit choice. When none match, the base
+price is used if the event date and base price are known. A scenario uses a
+single adult rate for all guests.
+
+1. Billable guests are the greater of the scenario count and minimum commitment.
+2. Multiply billable guests by the selected adult rate. If an additional-guest
+   rate is recorded, substitute it for guests beyond the offer's `guest_count`.
+3. Add aggregate additional costs and the fixed venue fee. Apply the minimum
+   event charge as a floor. Add explicitly priced required services and selected
+   optional upgrades, then subtract the discount. Fixed services count once,
+   per-guest services use billable guests, and per-unit services use the saved
+   quantity. Included and excluded service rows do not add cost.
+4. For VAT-exclusive offers, add the supplied rate to the taxable subtotal,
+   rounded half up to agorot. VAT-inclusive or VAT-not-applicable offers have no
+   additional VAT. Separate service lines marked gross or exempt are added
+   after this step. The final amount is rounded half up.
+
+Detailed offers can return `rate_label`, `price_breakdown` and `estimated`.
+The breakdown uses `fixed_fee`, `minimum_charge`, `discount`, `extras_before_vat`,
+`tax_final_extras` and `vat_added`. Estimated, verbal or unconfirmed amounts
+used in the calculation produce an estimate. Insufficient inputs, such as a
+required service without a price, produce `pricing_issues`, a nullable
+`known_subtotal`, and null `total_cost` and `difference_from_cheapest`.
+
+Complete totals sort ascending, then by quote ID. Incomplete offers sort last
+and have no rank. `cheapest_quote_id` is null if every offer is incomplete.
+The calculated cost is one input to the decision. The comparison is read-only.
+See [detailed venue offers](OFFER_API.md) for the quote data contract and [XLSX exports](OFFER_EXPORT_API.md) to download the same scenario.
 
 ## Errors
 

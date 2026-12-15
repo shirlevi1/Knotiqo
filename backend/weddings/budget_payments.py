@@ -5,7 +5,7 @@ from django.utils import timezone
 from rest_framework import serializers
 from rest_framework.response import Response
 
-from venues.models import Venue
+from venues.models import Venue, VenueQuote
 from venues.serializers import EditableFieldsMixin, JSONIntegerField
 
 from .budget import AmountField, WeddingBudgetView, ZERO
@@ -19,6 +19,7 @@ MAX_PAYMENTS = 30
 class ExpenseInput(EditableFieldsMixin, serializers.Serializer):
     category_id = JSONIntegerField(min_value=1, max_value=2**63 - 1)
     venue_id = JSONIntegerField(min_value=1, max_value=2**63 - 1, allow_null=True, required=False)
+    venue_quote_id = JSONIntegerField(min_value=1, max_value=2**63 - 1, allow_null=True, required=False)
     name = serializers.CharField(max_length=100)
     supplier_name = serializers.CharField(max_length=100, allow_blank=True, required=False)
     committed_cost = AmountField()
@@ -54,7 +55,7 @@ def money(value):
 
 def commitment_snapshot(wedding):
     today = timezone.localdate()
-    expenses = BudgetExpense.objects.filter(category__budget__wedding=wedding).select_related("venue")
+    expenses = BudgetExpense.objects.filter(category__budget__wedding=wedding).select_related("venue", "venue_quote")
     rows = []
     vendor_totals = {}
     committed = paid = scheduled = upcoming = overdue = ZERO
@@ -83,6 +84,8 @@ def commitment_snapshot(wedding):
         rows.append({
             "id": expense.pk, "category_id": expense.category_id, "venue_id": expense.venue_id,
             "vendor_id": expense.vendor_id, "source_quote_id": expense.source_quote_id,
+            "venue_quote_id": expense.venue_quote_id,
+            "venue_quote_title": expense.venue_quote.title if expense.venue_quote else None,
             "venue_name": expense.venue.name if expense.venue else None,
             "name": expense.name, "supplier_name": expense.supplier_name, "committed_cost": money(cost),
             "scheduled_amount": money(expense_scheduled), "paid_amount": money(expense_paid),
@@ -126,6 +129,11 @@ class CommitmentView(WeddingBudgetView):
             get_object_or_404(BudgetCategory, pk=values["category_id"], budget__wedding=wedding)
         if values.get("venue_id") is not None:
             get_object_or_404(Venue, pk=values["venue_id"], wedding=wedding)
+        venue_id = values.get("venue_id", expense.venue_id if expense else None)
+        if values.get("venue_quote_id") is not None:
+            get_object_or_404(VenueQuote, pk=values["venue_quote_id"], venue_id=venue_id, venue__wedding=wedding)
+        elif expense and "venue_quote_id" not in values and venue_id != expense.venue_id:
+            values["venue_quote_id"] = None
         if expense and "committed_cost" in values:
             paid = expense.payments.aggregate(value=Sum("paid_amount", default=ZERO))["value"]
             if values["committed_cost"] < paid:

@@ -37,9 +37,10 @@ function isBudget(value: unknown): value is Budget {
 }
 
 function isSimulation(value: unknown): value is Simulation {
-    return record(value) && ["billable_guests", "minimum_guests", "expected_guests", "venue_id", "quote_id"]
+    return record(value) && ["expected_guests", "venue_id", "quote_id"]
         .every((field) => count(value[field]))
-        && ["price_per_guest", "additional_costs", "meals_cost", "total_cost"].every((field) => money(value[field]))
+        && ["billable_guests", "minimum_guests"].every((field) => value[field] === null || count(value[field]))
+        && ["price_per_guest", "additional_costs", "meals_cost", "total_cost"].every((field) => value[field] === null || money(value[field]))
         && typeof value.venue_name === "string" && (value.event_date === null || typeof value.event_date === "string");
 }
 
@@ -87,8 +88,8 @@ export function budgetApi(weddingId: number) {
         category: (input: CategoryInput, signal: AbortSignal, id?: number) => budgetRequest(
             id ? `${base}categories/${id}/` : `${base}categories/`, isBudget, signal, id ? "PATCH" : "POST", input),
         remove: (id: number, signal: AbortSignal) => budgetRequest(`${base}categories/${id}/`, isBudget, signal, "DELETE"),
-        simulate: (quote_id: number, expected_guests: number, signal: AbortSignal) => budgetRequest(
-            `${base}venue-simulation/`, isSimulation, signal, "POST", { quote_id, expected_guests }),
+        simulate: (quote_id: number, expected_guests: number, signal: AbortSignal, variant?: number, revision?: string) => budgetRequest(
+            `${base}venue-simulation/`, isSimulation, signal, "POST", { quote_id, expected_guests, variant, revision }),
     };
 }
 
@@ -97,7 +98,7 @@ export const paymentPhases = {
 } as const;
 export type Phase = keyof typeof paymentPhases;
 export type ExpenseInput = {
-    category_id: number; venue_id: number | null; name: string; supplier_name: string; committed_cost: string;
+    category_id: number; venue_id: number | null; venue_quote_id?: number | null; name: string; supplier_name: string; committed_cost: string;
 };
 export type PaymentInput = {
     phase: Phase; due_date: string | null; amount: string; notes: string; paid_amount: string; paid_date: string | null;
@@ -106,7 +107,7 @@ export type Payment = PaymentInput & {
     id: number; status: "unpaid" | "partial" | "paid"; outstanding_amount: string; timing: "upcoming" | "overdue" | null;
 };
 export type Expense = ExpenseInput & {
-    id: number; vendor_id?: number | null; source_quote_id?: number | null; venue_name: string | null; scheduled_amount: string; paid_amount: string; remaining_amount: string;
+    id: number; vendor_id?: number | null; source_quote_id?: number | null; venue_name: string | null; venue_quote_title?: string | null; scheduled_amount: string; paid_amount: string; remaining_amount: string;
     schedule_difference: string; schedule_status: "incomplete" | "overallocated" | "complete"; payments: Payment[];
 };
 export const commitmentFields = ["committed_cost", "scheduled_amount", "paid_amount", "remaining_amount",
@@ -139,6 +140,8 @@ export function isCommitments(value: unknown): value is Commitments {
     return commitmentFields.every((field) => money(totals[field])) && Array.isArray(value.expenses)
         && value.expenses.every((item: unknown) => record(item) && count(item.id) && count(item.category_id)
             && (item.venue_id === null || count(item.venue_id)) && (item.venue_name === null || typeof item.venue_name === "string")
+            && (item.venue_quote_id == null || count(item.venue_quote_id))
+            && (item.venue_quote_title == null || typeof item.venue_quote_title === "string")
             && typeof item.name === "string" && typeof item.supplier_name === "string"
             && ["committed_cost", "scheduled_amount", "paid_amount", "remaining_amount", "schedule_difference"].every((field) => money(item[field]))
             && ["incomplete", "overallocated", "complete"].some((status) => status === item.schedule_status)

@@ -1,3 +1,4 @@
+from copy import deepcopy
 from io import BytesIO
 
 from django.db import DatabaseError, IntegrityError, transaction
@@ -162,7 +163,20 @@ class VenueImageDetail(VenueMediaView):
         return Response(status=204)
 
 
+class VenueQuoteJSONParser(JSONParser):
+    def parse(self, stream, media_type=None, parser_context=None):
+        limit = 2 * 1024 * 1024
+        body = stream.read(limit + 1)
+        if len(body) > limit:
+            raise ParseError("Offer payloads must be 2 MiB or smaller.")
+        try:
+            return super().parse(BytesIO(body), media_type, parser_context)
+        except RecursionError as error:
+            raise ParseError("Invalid JSON request.") from error
+
+
 class VenueQuoteView(WeddingResourceView):
+    parser_classes = [VenueQuoteJSONParser]
     serializer_class = VenueQuoteSerializer
 
     def get_queryset(self):
@@ -182,3 +196,19 @@ class VenueQuoteList(VenueQuoteView, ListCreateAPIView):
 class VenueQuoteDetail(VenueQuoteView, RetrieveUpdateDestroyAPIView):
     lookup_url_kwarg = "quote_id"
     http_method_names = ["get", "patch", "delete", "head", "options"]
+
+
+class VenueQuoteDuplicate(VenueQuoteView):
+    lookup_url_kwarg = "quote_id"
+    http_method_names = ["post", "options"]
+
+    def post(self, request, **kwargs):
+        original = self.get_object()
+        fields = {
+            field.attname: deepcopy(getattr(original, field.attname))
+            for field in original._meta.concrete_fields
+            if not field.primary_key and field.name not in {"created_at", "updated_at"}
+        }
+        fields.update(status="draft", is_preferred=False, is_archived=False)
+        duplicate = type(original).objects.create(**fields)
+        return Response(self.get_serializer(duplicate).data, status=201)

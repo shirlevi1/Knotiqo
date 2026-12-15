@@ -74,3 +74,12 @@
     }
     .comparison-cards dd { margin: 0; text-align: end; }
 }
+.offer-slot {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    min-width: 0;
+    align-content: start;
+    align-items: start;
+}
+.offer-difference { display: block; color: var(--color-link); }
+.comparison-table td { vertical-align: top; }

@@ -20,7 +20,6 @@ const items = [
     ["budget", "תקציב החתונה", "M5 3h14v18H5z M8 6h8v4H8z M8 14h1m3 0h1m3 0h1m-9 3h1m3 0h1m3 0h1"],
     ["budget/payments", "מקדמות ותשלומים", "M3 6h18v12H3z M3 10h18 M6 14h4"],
     ["guests/rsvp", "אישורי הגעה", "M5 4h14v16H5z M8 12l3 3 5-6"],
-    ["tools", "כל הכלים", "M4 4h6v6H4z M14 4h6v6h-6z M4 14h6v6H4z M14 14h6v6h-6z"],
     ["settings", "הגדרות החתונה", "M3 6h18v15H3z M7 3v6m10-6v6M3 11h18m-14 5h4"],
     ["#/account/profile", "הפרופיל שלי", "M16 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0 M4 21v-2a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v2z"],
     ["#/account/security", "אבטחת החשבון", "M12 22c6-3 9-7 9-15l-9-4-9 4c0 8 3 12 9 15z M8 12l3 3 5-6"],
@@ -29,7 +28,7 @@ const items = [
 const featureByRoute: Record<string, PlanningFeature> = { vendors: "vendors", "budget/payments": "payments", "guests/rsvp": "rsvp" };
 const sections = [
     { name: "מרחב החתונה", routes: ["#workspace", "journey"] },
-    { name: "כלי תכנון", routes: ["venues", "guests", "budget", "meetings", "vendors", "budget/payments", "guests/rsvp", "tools"] },
+    { name: "כלי תכנון", routes: ["venues", "guests", "budget", "meetings", "vendors", "budget/payments", "guests/rsvp"] },
     { name: "הגדרות וחשבון", routes: ["settings", "#/account/profile", "#/account/security"] },
 ];
 

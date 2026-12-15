@@ -261,7 +261,7 @@ class VenueAPITests(TestCase):
 class VenueMediaMigrationTests(TransactionTestCase):
     def test_migration_preserves_existing_venues_and_quotes(self):
         before = [("venues", "0002_venue_quote_constraints")]
-        after = [("venues", "0003_venue_media_foundation")]
+        after = [("venues", "0005_detailed_venue_offers")]
         executor = MigrationExecutor(connection)
         try:
             executor.migrate(before)
@@ -284,6 +284,10 @@ class VenueMediaMigrationTests(TransactionTestCase):
             migrated_quote = new_apps.get_model("venues", "VenueQuote").objects.get(pk=quote.pk)
             self.assertEqual(migrated_quote.price_per_guest, Decimal("351.23"))
             self.assertEqual(migrated_quote.venue_id, venue.pk)
+            self.assertEqual(migrated_quote.minimum_guests, 200)
+            self.assertEqual(migrated_quote.pricing, {})
+            self.assertEqual(migrated_quote.service_items, [])
+            self.assertFalse(migrated_quote.is_archived)
             self.assertFalse(new_apps.get_model("venues", "VenueImage").objects.exists())
         finally:
             executor = MigrationExecutor(connection)

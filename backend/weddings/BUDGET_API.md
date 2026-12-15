@@ -38,13 +38,13 @@ an empty budget without creating a database row. Guest counts are computed from
 guest records at request time. Guest age counts use the adults-by-default policy.
 The legacy `unclassified_count` response field is zero.
 
-The simulation returns `expected_guests`, `quote_id`, `venue_id`, `venue_name`,
-`event_date`, `minimum_guests`, `price_per_guest`, `billable_guests`, `meals_cost`,
-`additional_costs`, and `total_cost`. It uses the existing quote comparison
-calculation: the higher of expected guests and minimum guests is billed at the
-quote's single per-guest rate, then additional costs are added. It does not
-persist a simulation or modify the quote or budget. Estimates and simulations are
-planning figures, separate from payments.
+The simulation uses the same pricing and partial-result rules as the
+[venue offer comparison](../venues/COMPARISON_API.md) for a single quote.
+The POST accepts `quote_id`, `expected_guests`, and optionally a zero-based
+`variant` and matching quote `revision` timestamp. The response includes
+`expected_guests` and the comparison row without `notes` or
+`difference_from_cheapest`. The single-offer budget simulation excludes
+optional upgrades. It never writes the quote, expense or payment records.
 
 Apply with `python manage.py migrate`. The migration is
 `weddings.0009_wedding_budget`.
@@ -58,7 +58,7 @@ creation and 200 for updates and deletions.
 | Method | Route | JSON fields |
 | --- | --- | --- |
 | GET | `expenses/` | — |
-| POST | `expenses/` | Required `category_id`, `name`, `committed_cost`; optional `venue_id` or null, `supplier_name` |
+| POST | `expenses/` | Required `category_id`, `name`, `committed_cost`; optional `venue_id`, `venue_quote_id` or null, `supplier_name` |
 | PATCH | `expenses/{expense_id}/` | Changed expense fields |
 | DELETE | `expenses/{expense_id}/` | — |
 | POST | `expenses/{expense_id}/payments/` | Required `phase`, `amount`; optional `due_date`, `notes`, `paid_amount`, `paid_date` |
@@ -66,7 +66,12 @@ creation and 200 for updates and deletions.
 | DELETE | `expenses/{expense_id}/payments/{payment_id}/` | — |
 
 IDs are JSON integers and must refer to the requested wedding. A supplier name
-is an optional text label. Venue associations use saved venue IDs. Each
+is an optional text label. When provided, `venue_quote_id` must identify an
+offer for the associated venue in the same wedding. An existing expense can
+be linked with `PATCH {"venue_quote_id":123}` once its venue is set. The link
+does not rewrite the committed cost or payment schedule. Changing the venue
+without providing an offer clears the prior link. The snapshot includes
+nullable `venue_quote_id` and `venue_quote_title`. Each
 wedding can have up to 100 commitments, each with up to 30 scheduled payments.
 The same decimal string contract applies. Payment amounts must be positive.
 Phases are `deposit`, `before`, `on_day`, `after` and `other`.

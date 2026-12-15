@@ -1,5 +1,5 @@
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import CreateWedding from "./CreateWedding";
 import BudgetPage from "./BudgetPage";
 import VendorsPage from "./VendorsPage";
@@ -95,7 +95,6 @@ function WeddingHomepage({ wedding, onSaveCover, summary, summaryError }: {
             <section id="workspace-planning" className="workspace-planning" aria-labelledby="workspace-planning-title">
                 <header className="workspace-section-heading">
                     <h2 id="workspace-planning-title">מסלול התכנון שלכם</h2>
-                    <a className="workspace-inline-link" href={`#/weddings/${wedding.id}/tools`}>כל הכלים <span aria-hidden="true">←</span></a>
                 </header>
                 <ul className="workspace-tools">
                     <li>
@@ -165,7 +164,11 @@ function WeddingHomepage({ wedding, onSaveCover, summary, summaryError }: {
 
 const weddingRoute = /^#\/weddings\/(\d+)\/(venues(?:\/compare|\/\d+)?|guests(?:\/rsvp)?|vendors|journey|tools|settings|meetings(?:\/new(?:\/(?:venue|vendor)\/\d+)?|\/edit\/\d+)?|budget(?:\/(new-expense|payments|expenses\/\d+))?)$/;
 
-export default function WeddingWorkspace({ preferredWeddingId }: { preferredWeddingId?: number }) {
+export default function WeddingWorkspace({ preferredWeddingId, accountAction, accountError }: {
+    preferredWeddingId?: number;
+    accountAction?: ReactNode;
+    accountError?: string;
+}) {
     const [state, setState] = useState<State>({ status: "loading" });
     const [attempt, setAttempt] = useState(0);
     const [hash, setHash] = useState(window.location.hash);
@@ -335,9 +338,30 @@ export default function WeddingWorkspace({ preferredWeddingId }: { preferredWedd
             onSaveCover={(url) => applyDetails(activeWedding.id, { cover_image_url: url })} />;
     }
 
-    return <div className="workspace-shell" dir="rtl">
-        <WorkspaceSidebar features={currentPlanning?.data?.features} hash={hash} weddings={weddings} weddingId={(routeWedding ?? activeWedding)?.id}
-            onSelect={selectWedding} />
-        <div className="workspace-content">{renderPage()}</div>
-    </div>;
+    const navigationWeddingId = (routeWedding ?? activeWedding)?.id;
+    const toolsHref = navigationWeddingId ? "#/weddings/" + navigationWeddingId + "/tools" : null;
+
+    return <>
+        <header className="app-header app-header--workspace" dir="rtl">
+            <a className="wordmark" href="#workspace" lang="en">Knotiqo</a>
+            <div className="workspace-header-actions">
+                {toolsHref && <nav aria-label="כלי תכנון בחתונה">
+                    <a className="workspace-all-tools" href={toolsHref} aria-current={hash === toolsHref ? "page" : undefined}>
+                        <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none"
+                            stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round">
+                            <path d="M4 4h6v6H4z M14 4h6v6h-6z M4 14h6v6H4z M14 14h6v6h-6z" />
+                        </svg>
+                        כל הכלים
+                    </a>
+                </nav>}
+                {accountAction}
+            </div>
+        </header>
+        {accountError && <p className="ui-error" role="alert">{accountError}</p>}
+        <div className="workspace-shell" dir="rtl">
+            <WorkspaceSidebar features={currentPlanning?.data?.features} hash={hash} weddings={weddings} weddingId={navigationWeddingId}
+                onSelect={selectWedding} />
+            <div className="workspace-content">{renderPage()}</div>
+        </div>
+    </>;
 }

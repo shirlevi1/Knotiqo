@@ -243,6 +243,7 @@ class BudgetExpense(models.Model):
     source_quote = models.OneToOneField(VendorQuote, on_delete=models.SET_NULL, null=True, blank=True)
     category = models.ForeignKey(BudgetCategory, on_delete=models.RESTRICT, related_name="expenses")
     venue = models.ForeignKey("venues.Venue", on_delete=models.SET_NULL, null=True, blank=True)
+    venue_quote = models.ForeignKey("venues.VenueQuote", on_delete=models.SET_NULL, null=True, blank=True)
     name = models.CharField(max_length=100)
     supplier_name = models.CharField(max_length=100, blank=True)
     committed_cost = models.DecimalField(max_digits=12, decimal_places=2)

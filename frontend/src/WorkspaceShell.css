@@ -3,6 +3,46 @@
     max-width: none;
 }
 
+.app-header--workspace {
+    flex-wrap: wrap;
+    gap: var(--space-2);
+}
+
+.workspace-header-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: clamp(4px, 1.5vw, 16px);
+}
+
+.workspace-all-tools {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: var(--space-2);
+    min-block-size: 44px;
+    box-sizing: border-box;
+    padding-inline: clamp(10px, 1.5vw, 18px);
+    border: 1px solid transparent;
+    border-radius: var(--radius-control);
+    background: var(--color-primary-soft);
+    color: var(--color-link);
+    font-size: var(--type-label);
+    font-weight: 700;
+    text-decoration: none;
+    white-space: nowrap;
+    transition: background-color 150ms ease, border-color 150ms ease;
+}
+
+.workspace-all-tools svg { flex: none; }
+.workspace-all-tools:hover { background: var(--color-surface); }
+.workspace-all-tools[aria-current="page"] { border-color: var(--color-focus); }
+.workspace-all-tools:focus-visible { outline: 2px solid #dce9f2; outline-offset: 2px; }
+
+@media (prefers-reduced-motion: reduce) {
+    .workspace-all-tools { transition: none; }
+}
+
 .workspace-shell {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr);

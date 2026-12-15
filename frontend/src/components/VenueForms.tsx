@@ -1,9 +1,9 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
-import { VenueApiError, venueStatuses, type QuoteInput, type VenueInput, type VenueStatus } from "../api/venues";
+import { VenueApiError, venueStatuses, type VenueInput, type VenueStatus } from "../api/venues";
 
 type Field = {
     name: string; label: string; required?: boolean; maxLength?: number;
-    kind?: "text" | "date" | "money" | "integer" | "notes" | "url";
+    kind?: "text" | "date" | "integer" | "notes" | "url";
 };
 const venueFields: Field[] = [
     { name: "name", label: "שם האולם", required: true, maxLength: 150 },
@@ -14,17 +14,8 @@ const venueFields: Field[] = [
     { name: "capacity", label: "קיבולת", kind: "integer" },
     { name: "notes", label: "הערות", kind: "notes" },
 ];
-const quoteFields: Field[] = [
-    { name: "event_date", label: "תאריך האירוע", kind: "date" },
-    { name: "price_per_guest", label: "מחיר לאורח (₪)", kind: "money", required: true },
-    { name: "minimum_guests", label: "מינימום אורחים", kind: "integer", required: true },
-    { name: "additional_costs", label: "עלויות נוספות (₪)", kind: "money" },
-    { name: "notes", label: "הערות", kind: "notes" },
-];
-
-function Editor({ kind, initial, onSave, onCancel }: {
-    kind: "venue" | "quote";
-    initial?: VenueInput | QuoteInput;
+function Editor({ initial, onSave, onCancel }: {
+    initial?: VenueInput;
     onSave: (form: FormData) => Promise<void>;
     onCancel: () => void;
 }) {
@@ -34,7 +25,6 @@ function Editor({ kind, initial, onSave, onCancel }: {
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState("");
     const [errors, setErrors] = useState<Record<string, string>>({});
-    const fields = kind === "venue" ? venueFields : quoteFields;
     useEffect(() => { form.current?.querySelector("input")?.focus(); }, []);
 
     async function submit(event: FormEvent<HTMLFormElement>) {
@@ -42,7 +32,7 @@ function Editor({ kind, initial, onSave, onCancel }: {
         if (submitting.current) return;
         const data = new FormData(event.currentTarget);
         const invalid: Record<string, string> = {};
-        for (const field of fields) {
+        for (const field of venueFields) {
             const value = String(data.get(field.name) ?? "").trim();
             data.set(field.name, value);
             if (field.required && !value) invalid[field.name] = "יש למלא את השדה.";
@@ -50,12 +40,6 @@ function Editor({ kind, initial, onSave, onCancel }: {
             if (value && field.kind === "integer"
                 && (!/^\d+$/.test(value) || Number(value) < 1 || Number(value) > 2147483647)) {
                 invalid[field.name] = "יש להזין מספר שלם וחיובי עד 2,147,483,647.";
-            }
-            if (value && field.kind === "money") {
-                const digits = field.name === "price_per_guest" ? 8 : 10;
-                if (!new RegExp(`^\\d{1,${digits}}(?:\\.\\d{1,2})?$`).test(value)) {
-                    invalid[field.name] = `יש להזין סכום לא שלילי עם עד ${digits} ספרות לפני הנקודה ועד שתיים אחריה.`;
-                }
             }
             if (value && field.kind === "url") {
                 const url = URL.parse(value);
@@ -82,10 +66,10 @@ function Editor({ kind, initial, onSave, onCancel }: {
 
     return (
         <form ref={form} className="venue-management-form ui-panel" noValidate onSubmit={submit} aria-busy={busy}>
-            <h2>{initial ? "עריכת" : "הוספת"} {kind === "venue" ? "אולם" : "הצעת מחיר"}</h2>
+            <h2>{initial ? "עריכת" : "הוספת"} אולם</h2>
             <fieldset className="ui-fieldset" disabled={busy}>
                 <div className="venue-management-fields">
-                    {fields.map((field) => {
+                    {venueFields.map((field) => {
                         const fieldId = `${id}-${field.name}`;
                         const value = initial?.[field.name as keyof typeof initial] ?? "";
                         const attributes = {
@@ -99,15 +83,13 @@ function Editor({ kind, initial, onSave, onCancel }: {
                                 <label htmlFor={fieldId}>{field.label}</label>
                                 {field.kind === "notes" ? <textarea {...attributes} rows={3} /> : (
                                     <input {...attributes} type={field.kind === "date" ? "date" : "text"}
-                                        dir={["money", "integer", "date", "url"].includes(field.kind ?? "") ? "ltr" : "auto"}
-                                        inputMode={field.kind === "money" ? "decimal" : field.kind === "integer" ? "numeric" : undefined} />
+                                        dir={["integer", "date", "url"].includes(field.kind ?? "") ? "ltr" : "auto"}
+                                        inputMode={field.kind === "integer" ? "numeric" : undefined} />
                                 )}
                                 {errors[field.name] && <p id={`${fieldId}-error`} className="ui-error">{errors[field.name]}</p>}
                             </div>
                         );
                     })}
-                    {kind === "venue" && (
-                        <>
                             <div className="ui-field">
                                 <label htmlFor={`${id}-status`}>סטטוס</label>
                                 <select className="ui-input" id={`${id}-status`} name="status"
@@ -117,8 +99,6 @@ function Editor({ kind, initial, onSave, onCancel }: {
                             </div>
                             <label className="venue-checkbox"><input type="checkbox" name="is_favorite"
                                 defaultChecked={initial && "is_favorite" in initial ? initial.is_favorite : false} />מועדף</label>
-                        </>
-                    )}
                 </div>
                 {error && <p className="ui-error" role="alert">{error}</p>}
                 <div className="venue-management-actions">
@@ -133,26 +113,13 @@ function Editor({ kind, initial, onSave, onCancel }: {
 export function VenueForm({ initial, onSave, onCancel }: {
     initial?: VenueInput; onSave: (input: VenueInput) => Promise<void>; onCancel: () => void;
 }) {
-    return <Editor kind="venue" initial={initial} onCancel={onCancel} onSave={async (data) => {
+    return <Editor initial={initial} onCancel={onCancel} onSave={async (data) => {
         const text = (key: string) => String(data.get(key) ?? "");
         await onSave({
             name: text("name"), location: text("location"), contact_name: text("contact_name"),
             phone: text("phone"), website: text("website"), notes: text("notes"),
             capacity: text("capacity") ? Number(text("capacity")) : null,
             status: text("status") as VenueStatus, is_favorite: data.get("is_favorite") === "on",
-        });
-    }} />;
-}
-
-export function QuoteForm({ initial, onSave, onCancel }: {
-    initial?: QuoteInput; onSave: (input: QuoteInput) => Promise<void>; onCancel: () => void;
-}) {
-    return <Editor kind="quote" initial={initial} onCancel={onCancel} onSave={async (data) => {
-        const text = (key: string) => String(data.get(key) ?? "");
-        await onSave({
-            event_date: text("event_date") || null, price_per_guest: text("price_per_guest"),
-            minimum_guests: Number(text("minimum_guests")),
-            additional_costs: text("additional_costs") || "0.00", notes: text("notes"),
         });
     }} />;
 }

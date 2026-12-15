@@ -122,6 +122,7 @@ export default function BudgetCommitments({ weddingId, categories, newExpense, e
                     <header><h3>{expense.name}</h3>
                         <p>{[categories.find(({ id }) => id === expense.category_id)?.name, expense.supplier_name,
                             expense.venue_name].filter(Boolean).join(" · ")}</p>
+                        {expense.venue_quote_id && <p>הצעה מקושרת · {expense.venue_quote_title || "הצעה מס׳ " + expense.venue_quote_id}</p>}
                     </header>
                     <dl><div><dt>עלות התחייבות</dt><dd><Money value={expense.committed_cost} /></dd></div>
                         <div><dt>שולם בפועל</dt><dd><Money value={expense.paid_amount} /></dd></div>

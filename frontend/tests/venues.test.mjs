@@ -46,7 +46,19 @@ function comparison(ids = [2, 1], guests = 280) {
 }
 
 const comparisonUrl = "/api/weddings/7/venues/compare/";
-const quoteOptions = () => [...container.querySelectorAll('.comparison-option input[name="quote_ids"]')];
+const offerSlots = () => [...container.querySelectorAll(".offer-slot")];
+
+async function selectOption(select, value) {
+    await act(() => {
+        select.value = String(value);
+        select.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
+    });
+}
+
+async function selectOffer(index, offer, venue = 1) {
+    await selectOption(offerSlots()[index].querySelectorAll("select")[0], venue);
+    await selectOption(offerSlots()[index].querySelectorAll("select")[1], offer);
+}
 
 async function comparisonGuests(value) {
     const input = container.querySelector('[name="expected_guests"]');
@@ -77,18 +89,20 @@ test("validates the inputs and compares up to four distinct quotes from the same
         assert.match(container.querySelector('[role="alert"]').textContent, /שלם וחיובי/);
     }
     await comparisonGuests("280");
-    const choices = quoteOptions();
-    await act(() => choices[0].click());
+    await selectOffer(0, 1);
     await click("השוו הצעות");
     assert.match(container.querySelector('[role="alert"]').textContent, /הצעות שונות/);
     assert.equal(calls.some(({ url }) => url === comparisonUrl), false);
-    assert.match(choices[0].labels[0].textContent, /אולם לבדיקה.*מס׳ 1.*2\.5\.2027/);
-    assert.match(choices[1].labels[0].textContent, /אולם לבדיקה.*מס׳ 2.*3\.5\.2027/);
-    for (const choice of choices.slice(1, 4)) await act(() => choice.click());
-    assert.equal(choices[4].disabled, true);
-    await act(() => choices[3].click());
-    assert.equal(choices[4].disabled, false);
-    await act(() => choices[3].click());
+    await selectOffer(1, 2);
+    const secondOptions = offerSlots()[1].querySelectorAll("select")[1].options;
+    assert.equal(secondOptions[1].disabled, true);
+    assert.match(secondOptions[2].textContent, /מס׳ 2.*2027/);
+    for (const index of [2, 3]) {
+        await click("הוספת הצעה להשוואה");
+        await selectOffer(index, index + 1);
+    }
+    assert.equal(offerSlots().length, 4);
+    assert.ok(![...container.querySelectorAll("button")].some((button) => button.textContent === "הוספת הצעה להשוואה"));
     await click("השוו הצעות");
     const table = container.querySelector(".comparison-table");
     const cards = container.querySelector(".comparison-cards");
@@ -122,11 +136,12 @@ for (const [status, expected] of [[403, /לא ניתן לאמת/], [404, /אינ
         await render();
         await click("השוואת אולמות");
         await comparisonGuests("280");
-        for (const choice of quoteOptions()) await act(() => choice.click());
+        await selectOffer(0, 1);
+        await selectOffer(1, 2);
         await click("השוו הצעות");
         assert.match(container.querySelector('[role="alert"]').textContent, expected);
         assert.doesNotMatch(container.textContent, /internal details/);
-        assert.equal(quoteOptions().filter((input) => input.checked).length, 2);
+        assert.deepEqual(offerSlots().map((slot) => slot.querySelectorAll("select")[1].value), ["1", "2"]);
     });
 }
 
@@ -145,7 +160,8 @@ test("aborts comparisons after guest changes, selection changes, and wedding swi
     await render();
     await click("השוואת אולמות");
     await comparisonGuests("280");
-    for (const choice of quoteOptions().slice(0, 2)) await act(() => choice.click());
+    await selectOffer(0, 1);
+    await selectOffer(1, 2);
     await click("השוו הצעות");
     assert.match(container.textContent, /מחשבים את עלויות ההצעות/);
     await comparisonGuests("285");
@@ -153,7 +169,8 @@ test("aborts comparisons after guest changes, selection changes, and wedding swi
     await act(() => pending[0].resolve(Response.json(comparison())));
     assert.equal(container.querySelector(".comparison-results"), null);
     await click("השוו הצעות");
-    await act(() => quoteOptions()[2].click());
+    await click("הוספת הצעה להשוואה");
+    await selectOffer(2, 3);
     assert.equal(pending[1].signal.aborted, true);
     await act(() => pending[1].resolve(Response.json(comparison([2, 1], 285))));
     assert.equal(container.querySelector(".comparison-results"), null);
@@ -162,9 +179,80 @@ test("aborts comparisons after guest changes, selection changes, and wedding swi
     assert.equal(pending[2].signal.aborted, true);
     await act(() => pending[2].resolve(Response.json(comparison([2, 1, 3], 285))));
     await click("השוואת אולמות");
-    assert.deepEqual(quoteOptions().map((input) => input.value), ["81", "82"]);
-    assert.equal(quoteOptions().some((input) => input.checked), false);
+    assert.ok(offerSlots().every((slot) => slot.querySelector("select").value === ""));
+    await selectOption(offerSlots()[0].querySelector("select"), 8);
+    assert.deepEqual([...offerSlots()[0].querySelectorAll("select")[1].options].map((option) => option.value), ["", "81", "82"]);
     assert.equal(container.querySelector(".comparison-results"), null);
+});
+
+test("downloads the four export scopes with the exact same-venue comparison scenario", async (t) => {
+    quotes = [quote(1), { ...quote(2), title: "חלופה", pricing: { variants: [{ label: "אמצע שבוע", adult_price: "295.00" }] },
+        service_items: [{ name: "תוספת", category: "בר", status: "optional", unit: "fixed", price: "200.00" }] }];
+    const filename = "Knotiqo_Venue_Offers_2026-12-06.xlsx";
+    const downloads = [];
+    const file = new Blob(["fixture"]);
+    t.mock.method(URL, "createObjectURL", () => "blob:venue-test");
+    t.mock.method(dom.window.HTMLAnchorElement.prototype, "click", function () { downloads.push(this.download); });
+    const pending = Promise.withResolvers();
+    const exported = () => {
+        const response = new Response(null, { headers: {
+            "Content-Type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            "Content-Disposition": 'attachment; filename="' + filename + '"',
+        } });
+        response.blob = async () => file;
+        return response;
+    };
+    mockApi(t, (url, _method, options) => {
+        if (url === comparisonUrl) return Response.json(comparison());
+        if (url.endsWith("/offers/export/")) return pending.promise;
+        if (url.endsWith("/compare/export/")) {
+            assert.equal(options.headers["X-CSRFToken"], "venues-test");
+            assert.equal(options.credentials, "same-origin");
+            assert.deepEqual(JSON.parse(options.body), {
+                expected_guests: 280, quote_ids: [1, 2], variants: { 2: 0 }, upgrades: { 2: [0] },
+                revisions: { 1: quotes[0].updated_at, 2: quotes[1].updated_at },
+            });
+        }
+        if (url.endsWith("/export/")) return exported();
+    });
+    await render();
+    await click("ייצוא כל ההצעות לאקסל");
+    assert.match(container.textContent, /מכינים קובץ/);
+    assert.equal([...container.querySelectorAll("button")].find((button) => button.textContent === "ייצוא כל ההצעות לאקסל").disabled, true);
+    await act(() => pending.resolve(exported()));
+    assert.match(container.textContent, /ההורדה התחילה/);
+    await click("פרטים והצעות מחיר");
+    await click("ייצוא הצעות האולם לאקסל");
+    await click("ייצוא הצעה לאקסל", container.querySelector(".venue-quote-list > li"));
+    await click("השוואת הצעות");
+    assert.doesNotMatch(container.textContent, /ייצוא השוואה לאקסל/);
+    await comparisonGuests("280");
+    await selectOffer(0, 1);
+    await selectOffer(1, 2);
+    await selectOption(offerSlots()[1].querySelectorAll("select")[2], 0);
+    await act(() => offerSlots()[1].querySelector('input[type="checkbox"]').click());
+    await click("השוו הצעות");
+    await click("ייצוא השוואה לאקסל");
+    assert.deepEqual(downloads, Array(4).fill(filename));
+    assert.deepEqual(calls.filter(({ url }) => url.endsWith("/export/")).map(({ url }) => url), [
+        "/api/weddings/7/venues/offers/export/", "/api/weddings/7/venues/1/quotes/export/",
+        "/api/weddings/7/venues/1/quotes/2/export/", "/api/weddings/7/venues/compare/export/",
+    ]);
+    await comparisonGuests("281");
+    assert.doesNotMatch(container.textContent, /ייצוא השוואה לאקסל/);
+});
+
+test("explains a wedding with no offers and localizes export errors", async (t) => {
+    quotes = [];
+    mockApi(t, (url) => url.endsWith("/offers/export/") ?
+        Response.json({ error: { code: "export_limit" } }, { status: 422 }) : undefined);
+    await render();
+    assert.match(container.textContent, /אפשר לייצא לאחר שמירת הצעת מחיר/);
+    assert.equal([...container.querySelectorAll("button")].find((button) => button.textContent === "ייצוא כל ההצעות לאקסל").disabled, true);
+    quotes = [quote()];
+    await click("רענון הרשימה");
+    await click("ייצוא כל ההצעות לאקסל");
+    assert.match(container.querySelector('[role="alert"]').textContent, /חורג ממגבלות Excel/);
 });
 
 async function openImport() {
@@ -374,12 +462,16 @@ function mockApi(t, override) {
         const body = options.body ? JSON.parse(options.body) : undefined;
         if (method === "GET") return Response.json(url.includes("/quotes/") ? quotes : venues);
         if (url.includes("/quotes/")) {
-            if (method === "DELETE") { quotes = []; return new Response(null, { status: 204 }); }
-            const saved = { ...quote(), ...body };
-            saved.price_per_guest = String(body.price_per_guest);
-            saved.additional_costs = String(body.additional_costs);
-            quotes = method === "POST" ? [...quotes, { ...saved, id: 2 }] : [saved];
-            return Response.json(quotes.at(-1), { status: method === "POST" ? 201 : 200 });
+            const id = Number(url.match(/quotes\/(\d+)\//)?.[1]);
+            if (method === "DELETE") {
+                quotes = quotes.filter((entry) => entry.id !== id);
+                return new Response(null, { status: 204 });
+            }
+            const saved = url.endsWith("/duplicate/")
+                ? { ...structuredClone(quotes.find((item) => item.id === id)), id: quotes.at(-1).id + 1, status: "draft" }
+                : { ...quote(), ...quotes.find((item) => item.id === id), ...body, id: id || quotes.at(-1).id + 1 };
+            quotes = method === "POST" ? [...quotes, saved] : quotes.map((item) => item.id === id ? saved : item);
+            return Response.json(saved, { status: method === "POST" ? 201 : 200 });
         }
         if (method === "DELETE") { venues = []; return new Response(null, { status: 204 }); }
         const saved = { ...venue(), ...body };
@@ -444,7 +536,8 @@ test("validates venue and quote inputs before writing HTTP requests", async (t) 
     await click("פרטים והצעות מחיר");
     await click("הוספת הצעת מחיר");
     await save({ price_per_guest: "-1", minimum_guests: "0", additional_costs: "0.001" });
-    assert.equal(container.querySelectorAll('[aria-invalid="true"]').length, 3);
+    assert.equal(container.querySelectorAll("input:invalid").length, 3);
+    assert.match(container.querySelector('[role="alert"]').textContent, /בדקו את השדה/);
     assert.equal(calls.some(({ method }) => method === "POST"), false);
 });
 
@@ -458,16 +551,207 @@ test("shows all quotes and creates, edits and deletes a quote using exact decima
         additional_costs: "1000.09", notes: "הצעה נוספת" });
     const post = calls.find(({ method }) => method === "POST");
     assert.equal(post.url, "/api/weddings/7/venues/1/quotes/");
-    assert.deepEqual(JSON.parse(post.options.body), { event_date: "2027-06-15", price_per_guest: "351.23",
-        minimum_guests: 201, additional_costs: "1000.09", notes: "הצעה נוספת" });
+    const body = JSON.parse(post.options.body);
+    assert.equal(body.event_date, "2027-06-15");
+    assert.equal(body.price_per_guest, "351.23");
+    assert.equal(body.minimum_guests, 201);
+    assert.equal(body.additional_costs, "1000.09");
+    assert.equal(body.notes, "הצעה נוספת");
+    assert.equal(body.pricing.vat_mode, "unknown");
     assert.equal(container.querySelectorAll(".venue-quote-list > li").length, 2);
-    await click("עריכת הצעה", container.querySelector(".venue-quote-list li"));
+    await click("עריכת הצעה", container.querySelector(".venue-quote-list > li"));
     await save({ price_per_guest: "350.11", minimum_guests: "220" });
     assert.match(container.textContent, /350\.11/);
-    await click("מחיקת הצעה", container.querySelector(".venue-quote-list li"));
+    await click("מחיקת הצעה", container.querySelector(".venue-quote-list > li"));
     await click("אישור מחיקה", container.querySelector("dialog"));
-    assert.equal(calls.findLast(({ method }) => method === "DELETE").url, "/api/weddings/7/venues/1/quotes/1/");
+    assert.equal(calls.findLast(({ method }) => method === "DELETE").url, "/api/weddings/7/venues/1/quotes/2/");
     assert.match(container.textContent, /הצעת המחיר נמחקה/);
+});
+
+test("edits structured terms and copies, prefers and archives independent offers", async (t) => {
+    mockApi(t);
+    await render();
+    await click("פרטים והצעות מחיר");
+    await click("הוספת הצעת מחיר");
+    await click("הוספת פריט");
+    await click("הוספת שאלה");
+    await click("הוספת חלופת מחיר");
+    const form = container.querySelector("form");
+    const setField = (suffix, value) => {
+        const input = [...form.elements].find((item) => item.name?.endsWith(suffix));
+        assert.ok(input, suffix);
+        input.value = value;
+    };
+    setField(".category", "סאונד");
+    setField(".name", "הגברה");
+    setField("service.0.status", "extra_cost");
+    setField(".question", "מה כלול?");
+    setField(".label", "סוף שבוע");
+    setField(".adult_price", "310.00");
+    await save({ title: "מסלול לערב", "pricing.vat_mode": "included", "guarantee.basis": "event_total",
+        "terms.cancellation": "נדרש אישור בכתב" });
+    const payload = JSON.parse(calls.find(({ method }) => method === "POST").options.body);
+    assert.equal(payload.price_per_guest, null);
+    assert.equal(payload.service_items[0].status, "extra_cost");
+    assert.equal(payload.service_items[0].price, null);
+    assert.equal(payload.terms.open_questions[0].status, "open");
+    assert.equal(payload.terms.guarantee.basis, "event_total");
+    assert.equal(payload.pricing.variants[0].adult_price, "310.00");
+    let first = container.querySelector(".venue-quote-list > li");
+    await click("שכפול הצעה", first);
+    assert.equal(container.querySelectorAll(".venue-quote-list > li").length, 3);
+    first = container.querySelector(".venue-quote-list > li");
+    await click("סימון כמועדפת", first);
+    assert.match(container.textContent, /הצעה מועדפת/);
+    await click("העברה לארכיון", first);
+    assert.match(container.textContent, /בארכיון/);
+});
+
+test("reopens an incomplete draft after reload and compares its edited same-date copy", async (t) => {
+    mockApi(t, (url, method, options) => {
+        if (url !== comparisonUrl || method !== "POST") return;
+        const ids = JSON.parse(options.body).quote_ids;
+        assert.deepEqual(ids, [2, 3]);
+        const data = comparison(ids);
+        data.comparisons.forEach((result) => Object.assign(result, quotes.find(({ id }) => id === result.quote_id)));
+        return Response.json(data);
+    });
+    await render();
+    await click("פרטים והצעות מחיר");
+    await click("הוספת הצעת מחיר");
+    const form = container.querySelector("form");
+    assert.equal(form.dir, "rtl");
+    await click("הוספת שדה מותאם", form);
+    await click("הוספת שדה מותאם", form);
+    await save({ title: "טיוטת ערב", event_date: "2027-06-15", "terms.quoted_weekday": "שלישי",
+        "custom.0.label": "שעת סיום", "custom.0.value": "01:30", "custom.1.label": "גישה לספקים",
+        "terms.payment_conditions": "יתרה לאחר האירוע" });
+    assert.equal(quotes.at(-1).status, "draft");
+    assert.equal(quotes.at(-1).price_per_guest, null);
+    assert.equal(quotes.at(-1).terms.custom_fields.length, 2);
+    await click("שכפול הצעה", container.querySelector(".venue-quote-list > li"));
+    await click("עריכת הצעה", container.querySelector(".venue-quote-list > li"));
+    await save({ title: "חלופה לאותו ערב", "custom.0.value": "02:00", price_per_guest: "1,250.00" });
+    assert.equal(quotes.at(-1).price_per_guest, "1250.00");
+    assert.equal(quotes.at(-1).event_date, quotes[1].event_date);
+    assert.equal(quotes[1].terms.custom_fields[0].value, "01:30");
+
+    await act(() => root.unmount());
+    root = createRoot(container);
+    await render();
+    await click("פרטים והצעות מחיר");
+    await click("עריכת הצעה", container.querySelector(".venue-quote-list > li"));
+    assert.equal(container.querySelector("form").elements.namedItem("custom.0.value").value, "02:00");
+    await click("ביטול");
+    await click("השוואת הצעות");
+    await comparisonGuests("280");
+    await selectOffer(0, 2);
+    await selectOffer(1, 3);
+    await click("השוו הצעות");
+    assert.match(container.querySelector(".comparison-table").textContent, /02:00/);
+});
+
+test("keeps other venues usable and preserves editor input after a scoped 404", async (t) => {
+    venues.push({ ...venue(), id: 2, name: "אולם אחר" });
+    mockApi(t, (url, method) => {
+        if (url.endsWith("/2/quotes/") || (method === "POST" && url.endsWith("/1/quotes/"))) {
+            return Response.json({}, { status: 404 });
+        }
+    });
+    await render();
+    assert.equal(container.querySelectorAll(".venue-management-cards > li").length, 2);
+    await click("פרטים והצעות מחיר", container.querySelector(".venue-management-cards > li:last-child"));
+    assert.match(container.querySelector('[role="alert"]').textContent, /אינם זמינים בחתונה הזו/);
+    assert.doesNotMatch(container.textContent, /עדיין אין הצעות מחיר/);
+    await click("חזרה לאולמות");
+    await click("פרטים והצעות מחיר");
+    await click("הוספת הצעת מחיר");
+    await save({ title: "טיוטה שנשארת פתוחה" });
+    assert.match(container.querySelector('form [role="alert"]').textContent, /אינם זמינים בחתונה הזו/);
+    assert.equal(container.querySelector("form").elements.namedItem("title").value, "טיוטה שנשארת פתוחה");
+});
+
+test("maps an Excel worksheet, reviews choices, and confirms separately", async (t) => {
+    const importUrl = "/api/weddings/7/venues/offers/import/";
+    const venueKey = "venue-group";
+    const offerKey = "offer-row";
+    mockApi(t, (url, method, options) => {
+        if (!url.startsWith(importUrl)) return;
+        assert.equal(method, "POST");
+        assert.equal(options.body.get("workbook").name, "venues.xlsx");
+        if (url.endsWith("inspect/")) return Response.json({ official: false, worksheets: [{
+            name: "הצעות", columns: [{ id: "1", label: "Venue" }, { id: "2", label: "מחיר מנה" }],
+            suggested: { venue: "1", adult_price: "2" }, wide: false,
+        }] });
+        const config = JSON.parse(options.body.get("config"));
+        assert.deepEqual(config.mapping, { venue: "1", adult_price: "2" });
+        if (url.endsWith("preview/")) return Response.json({
+            token: "read-only-preview", issues: [], skipped_sheets: ["אורחים"], skipped_fields: [],
+            venues: [{ key: venueKey, source: { sheet: "הצעות", row: 2 }, data: { name: "אולם בדיקה" },
+                choices: ["skip", "create"], default: "create", matches: [], offers: [{
+                    key: offerKey, source: { sheet: "הצעות", row: 2 }, data: { title: "חבילת ערב", price_per_guest: "300.00" },
+                    choices: ["skip", "create"], default: "create", matches: [], detail_sources: {},
+                    details: [{ key: "rate-to-exclude", path: "pricing.variants", index: 0,
+                        source: { sheet: "הצעות", row: 3 }, label: "חלופה לבדיקה" }],
+                }] }],
+        });
+        assert.equal(options.body.get("token"), "read-only-preview");
+        const decisions = JSON.parse(options.body.get("decisions"));
+        assert.equal(decisions.offers[offerKey], "skip");
+        assert.deepEqual(decisions.details, ["rate-to-exclude"]);
+        return Response.json({ venues_created: 1, offers_created: 0, offers_updated: 0 });
+    });
+    await render();
+    assert.equal(container.querySelector('a[download]').getAttribute("href"), "/api/weddings/7/venues/offers/template/");
+    await click("ייבוא הצעות מאקסל");
+    for (let attempt = 0; !container.querySelector(".venue-import-wizard") && attempt < 30; attempt += 1) {
+        await act(() => new Promise((resolve) => setTimeout(resolve, 10)));
+    }
+    const file = container.querySelector('.venue-import-wizard input[type="file"]');
+    assert.ok(file);
+    Object.defineProperty(file, "files", { value: [new dom.window.File(["mock"], "venues.xlsx")] });
+    await act(() => file.dispatchEvent(new window.Event("change", { bubbles: true })));
+    const wizard = container.querySelector(".venue-import-wizard");
+    await act(() => wizard.dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true })));
+    await selectOption(wizard.querySelector("select"), "הצעות");
+    await act(() => wizard.dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true })));
+    assert.match(wizard.textContent, /חבילת ערב/);
+    assert.match(wizard.textContent, /גיליונות שדולגו.*אורחים/);
+    assert.ok(!calls.some(({ url }) => url.endsWith("confirm/")));
+    const detail = wizard.querySelector('.venue-import-offer input[type="checkbox"]');
+    await act(() => detail.click());
+    assert.equal(detail.checked, false);
+    await selectOption(wizard.querySelector(".venue-import-offer select"), "skip");
+    await act(() => wizard.dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true })));
+    assert.match(container.textContent, /הייבוא הסתיים/);
+});
+
+test("renders incomplete totals, rate selection and service differences for two offers", async (t) => {
+    quotes = [
+        { ...quote(1), title: "חבילה ראשונה", pricing: { variants: [{ label: "ערב", adult_price: "280.00" }] },
+            service_items: [{ category: "בר", name: "משקאות", status: "included" }] },
+        { ...quote(2), title: "חבילה שנייה", service_items: [{ category: "בר", name: "משקאות", status: "unknown" }] },
+    ];
+    mockApi(t, (url, _method, options) => {
+        if (url !== comparisonUrl) return;
+        assert.deepEqual(JSON.parse(options.body).variants, { 1: 0 });
+        const data = comparison([2, 1]);
+        Object.assign(data.comparisons[1], { total_cost: null, difference_from_cheapest: null, rate_label: "ערב",
+            known_subtotal: "49000.00", pricing_issues: ["required_extra"] });
+        return Response.json(data);
+    });
+    await render();
+    await click("השוואת אולמות");
+    await comparisonGuests("280");
+    await selectOffer(0, 1);
+    await selectOffer(1, 2);
+    await selectOption(offerSlots()[0].querySelectorAll("select")[2], 0);
+    await click("השוו הצעות");
+    const result = container.querySelector(".comparison-table");
+    assert.match(result.textContent, /חלקי/);
+    assert.match(result.textContent, /חיוב חובה שטרם תומחר/);
+    assert.match(result.textContent, /כלול בהצעה זו בלבד לפי המידע שנרשם/);
+    assert.match(result.textContent, /חבילה ראשונה/);
 });
 
 for (const [status, message] of [[400, /בדקו את השדות/], [401, /לא ניתן לאמת/],
