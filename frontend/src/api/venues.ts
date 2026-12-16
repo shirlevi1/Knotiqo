@@ -254,7 +254,7 @@ function list<T>(value: unknown, guard: (value: unknown) => value is T): T[] {
 
 export type ComparisonScenario = {
     expected_guests: number; quote_ids: number[];
-    upgrades?: Record<string, number[]>; variants?: Record<string, number>; revisions?: Record<string, string>;
+    upgrades?: Record<string, number[]>; variants?: Record<string, number | null>; rate_scenario?: boolean; revisions?: Record<string, string>;
 };
 
 async function downloadXlsx(url: string, signal: AbortSignal, scenario?: ComparisonScenario) {

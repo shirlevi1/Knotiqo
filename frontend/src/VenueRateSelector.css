@@ -1,0 +1,9 @@
+
+.venue-rate-filters { display: grid; gap: .55rem; margin-block: .75rem; }
+.venue-rate-buttons { display: flex; flex-wrap: wrap; gap: .35rem; }
+.venue-rate-buttons .ui-button { padding: .35rem .65rem; min-block-size: 2rem; }
+.venue-rate-buttons [aria-pressed="true"],
+.venue-rate-match [aria-pressed="true"] { outline: 2px solid currentColor; outline-offset: -2px; }
+.venue-rate-matches { display: grid; gap: .5rem; max-block-size: 30rem; overflow: auto; margin-block: .6rem; }
+.venue-rate-match { padding: .65rem; overflow-wrap: anywhere; }
+.venue-rate-match p { margin: .25rem 0; }

@@ -77,7 +77,7 @@ test("validates the inputs and compares up to four distinct quotes from the same
         assert.equal(method, "POST");
         assert.equal(options.credentials, "same-origin");
         assert.equal(options.headers["X-CSRFToken"], "venues-test");
-        assert.deepEqual(JSON.parse(options.body), { expected_guests: 280, quote_ids: [1, 2, 3, 4] });
+        assert.deepEqual(JSON.parse(options.body), { expected_guests: 280, quote_ids: [1, 2, 3, 4], rate_scenario: true });
         return Response.json(comparison([2, 1, 3, 4]));
     });
     await render();
@@ -209,7 +209,7 @@ test("downloads the four export scopes with the exact same-venue comparison scen
             assert.equal(options.headers["X-CSRFToken"], "venues-test");
             assert.equal(options.credentials, "same-origin");
             assert.deepEqual(JSON.parse(options.body), {
-                expected_guests: 280, quote_ids: [1, 2], variants: { 2: 0 }, upgrades: { 2: [0] },
+                expected_guests: 280, quote_ids: [1, 2], variants: { 2: 0 }, rate_scenario: true, upgrades: { 2: [0] },
                 revisions: { 1: quotes[0].updated_at, 2: quotes[1].updated_at },
             });
         }
@@ -229,7 +229,7 @@ test("downloads the four export scopes with the exact same-venue comparison scen
     await comparisonGuests("280");
     await selectOffer(0, 1);
     await selectOffer(1, 2);
-    await selectOption(offerSlots()[1].querySelectorAll("select")[2], 0);
+    await click("בחירת תעריף", offerSlots()[1].querySelector(".venue-rate-match"));
     await act(() => offerSlots()[1].querySelector('input[type="checkbox"]').click());
     await click("השוו הצעות");
     await click("ייצוא השוואה לאקסל");
@@ -723,6 +723,58 @@ test("smart Excel requires consent, displays provenance and submits only reviewe
     assert.deepEqual(endpoints, ["inspect", "analyze", "preview", "confirm"]);
 });
 
+test("progressive shared and individual conditions preserve repeated tiers and intersect stored dates", async (t) => {
+    venues = [venue(), { ...venue(), id: 2, name: "אולם שני" }];
+    const summer = { label: "חלופה 1", season: "קיץ", weekdays: [0, 3], date_from: "2027-06-01", date_to: "2027-06-30" };
+    quotes = [
+        { ...quote(1), minimum_guests: 100, price_per_guest: null, pricing: { variants: [
+            { ...summer, adult_price: "300.00", min_guests: 100 },
+            { ...summer, adult_price: "280.00", min_guests: 150 },
+            { label: "חלופה 3", weekdays: [4], adult_price: "500.00" },
+        ] } },
+        { ...quote(2), price_per_guest: null, pricing: { variants: [
+            { ...summer, weekdays: [0], date_from: "2027-06-10", adult_price: "320.00" },
+        ] } },
+    ];
+    const posts = [];
+    mockApi(t, (url, method, options) => {
+        if (url === comparisonUrl) { posts.push(JSON.parse(options.body)); return Response.json(comparison([1, 2])); }
+        if (method === "GET" && url.includes("/quotes/")) return Response.json([quotes[url.includes("/venues/2/") ? 1 : 0]]);
+    });
+    await render();
+    await click("השוואת אולמות");
+    await comparisonGuests("155");
+    await selectOffer(0, 1, 1);
+    await selectOffer(1, 2, 2);
+    assert.match(offerSlots()[0].textContent, /מינימום 100/);
+    assert.match(offerSlots()[0].textContent, /מינימום 150/);
+    assert.match(offerSlots()[0].textContent, /כמה תעריפים מתאימים/);
+    await click("תנאים משותפים");
+    const shared = container.querySelector(".comparison-form > fieldset .venue-rate-filters");
+    assert.ok(shared);
+    await click("קיץ", shared);
+    await selectOption(shared.querySelector("select"), "2027-06-10|2027-06-30");
+    await click("חמישי", shared);
+    assert.match(offerSlots()[1].textContent, /אין תעריף/);
+    await click("השוו הצעות");
+    assert.equal(posts.length, 0);
+    await click("שני", shared);
+    await click("השוו הצעות");
+    assert.equal(posts.length, 0);
+    const tiers = offerSlots()[0].querySelectorAll(".venue-rate-match");
+    assert.equal(tiers.length, 2);
+    await click("בחירת תעריף", tiers[1]);
+    await click("השוו הצעות");
+    assert.deepEqual(posts[0].variants, { 1: 1, 2: 0 });
+    assert.equal(posts[0].rate_scenario, true);
+    await click("תנאים לכל הצעה");
+    await click("שישי", offerSlots()[0]);
+    assert.equal(offerSlots()[0].querySelectorAll(".venue-rate-match").length, 1);
+    assert.doesNotMatch(offerSlots()[1].textContent, /אין תעריף/);
+    await click("השוו הצעות");
+    assert.deepEqual(posts[1].variants, { 1: 2, 2: 0 });
+});
+
 test("compares imported seasonal rates on the selected venue page", async (t) => {
     quotes = [{ ...quote(1), title: "הצעת בדיקה", pricing: { variants: [
         { label: "חלופה 1", season: "חורף", weekdays: [6, 0, 1, 2], adult_price: "300.00", min_guests: 120 },
@@ -752,7 +804,7 @@ test("compares imported seasonal rates on the selected venue page", async (t) =>
     assert.match(section.textContent, /אומדן חלקי/);
     assert.match(section.textContent, /חיוב עונתי/);
     assert.match(section.textContent, /365\.00/);
-    await selectOption(section.querySelector("select"), "קיץ");
+    await click("קיץ", section);
     const results = section.querySelector("ul.venue-quote-list");
     assert.match(results.textContent, /קיץ · חמישי/);
     assert.doesNotMatch(results.textContent, /חורף/);
@@ -833,7 +885,7 @@ test("renders incomplete totals, rate selection and service differences for two 
     await comparisonGuests("280");
     await selectOffer(0, 1);
     await selectOffer(1, 2);
-    await selectOption(offerSlots()[0].querySelectorAll("select")[2], 0);
+    await click("בחירת תעריף", offerSlots()[0].querySelector(".venue-rate-match"));
     await click("השוו הצעות");
     const result = container.querySelector(".comparison-table");
     assert.match(result.textContent, /חלקי/);

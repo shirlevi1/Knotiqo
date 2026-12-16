@@ -31,6 +31,7 @@ class JSONIntegerField(serializers.IntegerField):
 
 
 class VenueComparisonSerializer(EditableFieldsMixin, serializers.Serializer):
+    rate_scenario = serializers.BooleanField(required=False)
     expected_guests = JSONIntegerField(min_value=1)
     quote_ids = serializers.ListField(
         child=JSONIntegerField(min_value=1, max_value=2**63 - 1), min_length=2, max_length=4,
@@ -40,7 +41,7 @@ class VenueComparisonSerializer(EditableFieldsMixin, serializers.Serializer):
         child=serializers.CharField(max_length=40), required=False,
     )
     variants = serializers.DictField(
-        child=JSONIntegerField(min_value=0), required=False,
+        child=JSONIntegerField(min_value=0, allow_null=True), required=False,
     )
     upgrades = serializers.DictField(
         child=serializers.ListField(child=JSONIntegerField(min_value=0), max_length=100),
@@ -54,6 +55,8 @@ class VenueComparisonSerializer(EditableFieldsMixin, serializers.Serializer):
         for key, indices in attrs.get("upgrades", {}).items():
             if key not in selected or len(indices) != len(set(indices)):
                 raise serializers.ValidationError({"upgrades": "Select distinct upgrades for the requested offers."})
+        if not attrs.get("rate_scenario") and None in attrs.get("variants", {}).values():
+            raise serializers.ValidationError({"variants": "An explicit base rate requires a rate scenario."})
         return attrs
 
     def validate_quote_ids(self, quote_ids):

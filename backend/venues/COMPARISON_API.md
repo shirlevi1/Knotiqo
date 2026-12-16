@@ -110,3 +110,7 @@ Session CSRF handling can reject malformed JSON before the wedding lookup.
 GET `/api/weddings/{wedding_id}/venues/{venue_id}/rates/?guests=120` compares the saved rates of active offers in one venue. Without the query parameter, the scenario uses the sum of party sizes from the wedding's active guest list. An empty guest list requires a manual count.
 
 The calculation uses the greater of the offer commitment and the rate minimum, when supplied. A rate above its maximum is marked inapplicable. Optional services are listed separately. Guest-tier charges use the billable count. A charge with unresolved applicability leaves the estimate partial and is excluded from the ranking. Effective price divides the complete estimate by expected guests. The cheapest comparison uses only complete, applicable totals.
+
+## Progressive rate comparison
+
+The comparison and comparison report accept `rate_scenario: true` for explicit rate selection. Within that scenario a `variants` value of `null` selects the base rate. The pricing engine applies the same billable minimum and charge applicability rules as the individual venue rate comparison. Shared conditions are calculated client-side from stored season labels, dated intervals and weekdays. The request submits the selected quote and rate indices so the comparison and export use the same choices.

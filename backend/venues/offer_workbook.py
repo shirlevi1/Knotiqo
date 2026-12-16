@@ -9,7 +9,7 @@ from openpyxl.utils import get_column_letter
 from rest_framework.exceptions import APIException
 
 from .rate_labels import rate_label
-from .services import calculate_comparison, find_variant, service_charge
+from .services import calculate_comparison, charge_applicability, find_variant, service_charge
 
 
 MAX_OFFERS = 400
@@ -32,7 +32,7 @@ UNITS = dict(fixed="קבוע", per_guest="לאורח לחיוב", per_unit="לי
 QUESTION = dict(open="פתוחה", answered="נענתה", confirmed="אושרה")
 GUARANTEE = dict(unconfirmed="בסיס לא ידוע", fixed="סכום קבוע", event_total="שווי האירוע")
 DAYS = ("שני", "שלישי", "רביעי", "חמישי", "שישי", "שבת", "ראשון")
-ISSUES = dict(minimum_guests="חסר מינימום אורחים", price_per_guest="חסר תעריף מבוגר",
+ISSUES = dict(charge_scope="תחולת חיוב דורשת בירור", minimum_guests="חסר מינימום אורחים", price_per_guest="חסר תעריף מבוגר",
               additional_costs="חסר סכום עלויות מרוכז", rate_selection="נדרשת בחירת תעריף",
               required_extra="חיוב חובה ללא מחיר או כמות", vat="חסרים פרטי מע״מ",
               additional_guest_threshold="חסר סף לתעריף אורחים נוספים", discount="הנחה גבוהה מהסכום הידוע")
@@ -194,11 +194,11 @@ def build_offer_workbook(offers, comparison=None, scenario=None):
         prefix = offer.venue.name, offer.pk, offer_label(offer)
         variants = offer.pricing.get("variants", [])
         chosen = (scenario or {}).get("variants", {}).get(str(offer.pk))
-        selected_rate = find_variant(offer, chosen, [], result.get("billable_guests"))
+        selected_rate = scenario_rate(offer, chosen, result, scenario or {})
         child = selected_rate.get("child_price") if selected_rate else offer.pricing.get("child_price")
         adult = selected_rate.get("adult_price") if selected_rate else offer.price_per_guest
         writer.row(summary, (*prefix, STATUS[offer.status], offer.proposal_date, offer.event_date,
-            joined(*(joined(rate_label(rate), conditions(rate)) for rate in variants)), offer.minimum_guests,
+            joined(*(joined(rate_label(rate), conditions(rate)) for rate in variants)), result.get("minimum_guests", offer.minimum_guests),
             number(result.get("price_per_guest", adult)), number(child), quote_vat(offer), guests,
             number(result.get("total_cost")), number(result.get("known_subtotal")), status_text(result),
             deposit_value(offer), offer.additional_costs, "כן" if offer.is_preferred else "לא",
@@ -206,7 +206,7 @@ def build_offer_workbook(offers, comparison=None, scenario=None):
             offer.guest_count, offer.notes),
             {5: DATE, 6: DATE, 9: MONEY, 10: MONEY, 13: MONEY, 14: MONEY, 16: MONEY, 17: MONEY, 20: TIMESTAMP, 21: DATE})
         selected = (scenario or {}).get("upgrades", {}).get(str(offer.pk), [])
-        write_cost_rows(writer, costs, prefix, offer, result, selected)
+        write_cost_rows(writer, costs, prefix, offer, result, selected, (scenario or {}).get("rate_scenario", False))
         write_detail_rows(writer, services, terms, questions, prefix, offer)
     if compare is not None:
         write_comparison(writer, compare, offers, results, comparison["expected_guests"], scenario or {})
@@ -222,7 +222,7 @@ def status_text(result):
     return "סכום משוער" if result.get("estimated") else "חישוב לפי פרטי ההצעה"
 
 
-def write_cost_rows(writer, sheet, prefix, offer, result, selected):
+def write_cost_rows(writer, sheet, prefix, offer, result, selected, rate_scenario=False):
     vat = quote_vat(offer)
     billable = result.get("billable_guests")
 
@@ -251,6 +251,9 @@ def write_cost_rows(writer, sheet, prefix, offer, result, selected):
     for index, item in enumerate(offer.service_items):
         if item["status"] in {"extra_cost", "optional"} or item.get("price") is not None:
             effective = item["status"] == "extra_cost" or index in selected
+            if rate_scenario and (charge_applicability(item, billable) in {"unknown", "outside"}
+                                  or item.get("conditions", "").strip()):
+                effective = False
             row(item["category"], item["name"], UNITS.get(item.get("unit")), qty=number(item.get("quantity")),
                 price=item.get("price"), total=service_charge(item, billable) if effective else None,
                 tax=LINE_VAT.get(item.get("vat_treatment"), vat), inclusion=INCLUSION[item["status"]],
@@ -301,18 +304,18 @@ def write_comparison(writer, sheet, offers, results, guests, scenario):
     row("יום האירוע השמור", lambda offer, _: DAYS[offer.event_date.weekday()] if offer.event_date else None)
     row("תעריף", lambda _, result: result.get("rate_label"))
     row("תרחיש אורחים (תעריף מבוגר)", lambda *_: guests)
-    row("מינימום אורחים", lambda offer, _: offer.minimum_guests)
+    row("מינימום אורחים", lambda offer, result: result.get("minimum_guests", offer.minimum_guests))
     row("אורחים לחיוב", lambda _, result: result["billable_guests"])
     priced("תעריף מבוגר", "price_per_guest")
     priced("עלות בסיס למנות", "meals_cost")
     priced("עלויות מרוכזות", "additional_costs")
     row("דמי אולם קבועים", lambda offer, _: number(offer.pricing.get("fixed_fee")), MONEY)
-    row("חיובי חובה מתומחרים לפני התאמת מע״מ", lambda offer, result: known_extras(offer, result), MONEY)
+    row("חיובי חובה מתומחרים לפני התאמת מע״מ", lambda offer, result: known_extras(offer, result, scenario.get("rate_scenario", False)), MONEY)
     row("תוספות שנבחרו", lambda offer, _: joined(*(offer.service_items[index]["name"]
         for index in scenario.get("upgrades", {}).get(str(offer.pk), []))))
     def child_price(offer, result):
         index = scenario.get("variants", {}).get(str(offer.pk))
-        variant = find_variant(offer, index, [], result.get("billable_guests"))
+        variant = scenario_rate(offer, index, result, scenario)
         return number((variant or offer.pricing).get("child_price"))
 
     row("תעריף ילד כפי שנמסר (מחוץ לתרחיש)", child_price, MONEY)
@@ -344,9 +347,16 @@ def write_comparison(writer, sheet, offers, results, guests, scenario):
                 for item in by_offer.get(offer.pk, []))) or "לא תועד")
 
 
-def known_extras(offer, result):
+def scenario_rate(offer, index, result, scenario):
+    if scenario.get("rate_scenario") and index is None:
+        return None
+    return find_variant(offer, index, [], result.get("billable_guests"))
+
+
+def known_extras(offer, result, rate_scenario=False):
     required = [service_charge(item, result.get("billable_guests"))
-                for item in offer.service_items if item["status"] == "extra_cost"]
+                for item in offer.service_items if item["status"] == "extra_cost"
+                and (not rate_scenario or charge_applicability(item, result.get("billable_guests")) == "required")]
     known = [cost for cost in required if cost is not None]
     return sum(known, Decimal(0)) if known else None
 

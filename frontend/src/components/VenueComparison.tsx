@@ -1,8 +1,11 @@
-import { rateLabel } from "./venueRateLabels";
+import {
+    eligibleRate, emptyRateFilters, matchingOptions, rateOptions, type RateFilters,
+} from "./venueRateOptions";
+import { RateFacts, RateFilterControls } from "./VenueRateSelector";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import {
     formatVenueMoney, venuesApi, VenueApiError, type ComparedQuote, type ComparisonScenario, type Venue,
-    type VenueComparison as Comparison, type VenueQuote,
+    type VenueComparison as Comparison, type VenueQuote, type VenueRateResult,
 } from "../api/venues";
 import VenueExportButton from "./VenueExportButton";
 import VenueOfferDetails from "./VenueOfferDetails";
@@ -123,8 +126,12 @@ export default function VenueComparison({ weddingId, entries, onClose }: {
     weddingId: number; entries: Entry[]; onClose: () => void;
 }) {
     const [guests, setGuests] = useState("");
-    type Slot = { venueId: string; quoteId: string; rate: string; upgrades: number[] };
-    const empty: Slot = { venueId: "", quoteId: "", rate: "", upgrades: [] };
+    type Slot = { venueId: string; quoteId: string; rate: string; upgrades: number[]; filters: RateFilters };
+    const empty: Slot = { venueId: "", quoteId: "", rate: "", upgrades: [], filters: emptyRateFilters };
+    const [mode, setMode] = useState<"shared" | "individual">("individual");
+    const [shared, setShared] = useState(emptyRateFilters);
+    const [estimate, setEstimate] = useState<{ guests: string; venues: Record<string, VenueRateResult[]> }>();
+    const [rateError, setRateError] = useState(false);
     const [slots, setSlots] = useState<Slot[]>([empty, empty]);
     const selected = slots.flatMap(({ quoteId }) => quoteId ? [Number(quoteId)] : []);
     const [invalid, setInvalid] = useState<"guests" | "quotes" | null>(null);
@@ -137,6 +144,27 @@ export default function VenueComparison({ weddingId, entries, onClose }: {
     const guestsField = useRef<HTMLInputElement>(null);
     const options = useRef<HTMLFieldSetElement>(null);
     const quoteCount = entries.reduce((count, entry) => count + entry.quotes.length, 0);
+
+    const offerFor = (slot: Slot) => entries.find(({ venue }) => String(venue.id) === slot.venueId)?.quotes
+        .find(({ id }) => String(id) === slot.quoteId);
+    const chosenOffers = slots.map(offerFor);
+    const sharedOptions = chosenOffers.flatMap((offer) => offer ? rateOptions(offer) : []);
+    const estimateVenues = [...new Set(slots.filter((slot) => slot.quoteId).map(({ venueId }) => venueId))].join(",");
+    useEffect(() => {
+        if (!/^[1-9][0-9]{0,8}$/.test(guests) || !estimateVenues) return;
+        const controller = new AbortController();
+        const api = venuesApi(weddingId);
+        const timer = window.setTimeout(() => {
+            const ids = estimateVenues.split(",");
+            void Promise.allSettled(ids.map((id) => api.compareRates(Number(id), guests, controller.signal)))
+                .then((responses) => {
+                    if (controller.signal.aborted) return;
+                    setEstimate({ guests, venues: Object.fromEntries(responses.flatMap((response, index) =>
+                        response.status === "fulfilled" ? [[ids[index], response.value.rates]] : [])) });
+                });
+        }, 180);
+        return () => { window.clearTimeout(timer); controller.abort(); };
+    }, [estimateVenues, guests, weddingId]);
 
     useEffect(() => {
         title.current?.focus();
@@ -151,6 +179,7 @@ export default function VenueComparison({ weddingId, entries, onClose }: {
         setExportScenario(null);
         setError("");
         setInvalid(null);
+        setRateError(false);
     }
 
     function tierAvailable(item: { min_guests?: number; max_guests?: number }, minimum: number | null, count: string) {
@@ -166,13 +195,13 @@ export default function VenueComparison({ weddingId, entries, onClose }: {
             const offer = entries.find(({ venue }) => String(venue.id) === slot.venueId)?.quotes
                 .find(({ id }) => String(id) === slot.quoteId);
             if (!offer) return slot;
-            const rate = slot.rate !== "" ? offer.pricing?.variants?.[Number(slot.rate)] : undefined;
+            const rate = rateOptions(offer).find((option) => option.key === slot.rate);
             return {
                 ...slot,
-                rate: rate && !tierAvailable(rate, offer.minimum_guests, value) ? "" : slot.rate,
+                rate: rate && !eligibleRate(rate, value) ? "" : slot.rate,
                 upgrades: slot.upgrades.filter((index) => {
                     const item = offer.service_items?.[index];
-                    return item && tierAvailable(item, offer.minimum_guests, value);
+                    return item && tierAvailable(item, Math.max(offer.minimum_guests ?? 0, rate?.variant?.min_guests ?? 0) || null, value);
                 }),
             };
         }));
@@ -180,7 +209,10 @@ export default function VenueComparison({ weddingId, entries, onClose }: {
 
     function updateSlot(index: number, changes: Partial<Slot>) {
         invalidate();
-        setSlots((current) => current.map((slot, position) => position === index ? { ...slot, ...changes } : slot));
+        const parentChanged = changes.quoteId !== undefined || changes.venueId !== undefined;
+        if (parentChanged && mode === "shared") setShared(emptyRateFilters);
+        setSlots((current) => current.map((slot, position) => position === index ? { ...slot, ...changes }
+            : parentChanged && mode === "shared" ? { ...slot, rate: "", upgrades: [] } : slot));
     }
 
     async function submit(event: FormEvent<HTMLFormElement>) {
@@ -198,14 +230,26 @@ export default function VenueComparison({ weddingId, entries, onClose }: {
             options.current?.querySelector("select")?.focus();
             return;
         }
+        const choices = slots.flatMap((slot, index) => {
+            const offer = chosenOffers[index];
+            if (!offer) return [];
+            const filters = mode === "shared" ? shared : slot.filters;
+            const matches = matchingOptions(rateOptions(offer), filters).filter((rate) => eligibleRate(rate, guests));
+            return [{ slot, offer, rate: matches.find((rate) => rate.key === slot.rate)
+                ?? (matches.length === 1 ? matches[0] : undefined) }];
+        });
+        if (choices.some(({ rate }) => !rate)) {
+            setRateError(true);
+            return;
+        }
         const controller = new AbortController();
         request.current = controller;
         setLoading(true);
         try {
             const upgrades = Object.fromEntries(slots.filter((slot) => slot.quoteId && slot.upgrades.length)
                 .map((slot) => [slot.quoteId, slot.upgrades]));
-            const variants = Object.fromEntries(slots.filter((slot) => slot.quoteId && slot.rate !== "")
-                .map((slot) => [slot.quoteId, Number(slot.rate)]));
+            const variants = Object.fromEntries(choices.filter(({ offer }) => offer.pricing?.variants?.length)
+                .map(({ slot, rate }) => [slot.quoteId, rate?.key === "base" ? null : Number(rate?.key)]));
             const selectedOffers = entries.flatMap(({ quotes }) => quotes.filter(({ id }) => selected.includes(id)));
             const revisions = Object.fromEntries(selectedOffers
                 .filter((quote) => quote.title || Object.keys(quote.pricing ?? {}).length || quote.service_items?.length)
@@ -214,6 +258,7 @@ export default function VenueComparison({ weddingId, entries, onClose }: {
                 expected_guests: expected, quote_ids: selected,
                 ...(Object.keys(upgrades).length ? { upgrades } : {}),
                 ...(Object.keys(variants).length ? { variants } : {}),
+                rate_scenario: true,
                 ...(Object.keys(revisions).length ? { revisions } : {}),
             };
             const comparison = await venuesApi(weddingId).compare(scenario, controller.signal);
@@ -245,6 +290,21 @@ export default function VenueComparison({ weddingId, entries, onClose }: {
                             onChange={(event) => changeGuests(event.target.value)} />
                     </label>
                     {invalid === "guests" && <p className="ui-error" id="comparison-guests-error" role="alert">הזינו מספר אורחים שלם וחיובי.</p>}
+                    <fieldset className="ui-fieldset">
+                        <legend>תנאי ההשוואה</legend>
+                        <div className="venue-rate-buttons">
+                            {(["individual", "shared"] as const).map((value) => <button type="button" key={value}
+                                className="ui-button ui-button--secondary" aria-pressed={mode === value} onClick={() => {
+                                    invalidate(); setMode(value); setShared(emptyRateFilters);
+                                    setSlots((current) => current.map((slot) => ({ ...slot, filters: emptyRateFilters, rate: "", upgrades: [] })));
+                                }}>{value === "shared" ? "תנאים משותפים" : "תנאים לכל הצעה"}</button>)}
+                        </div>
+                        {mode === "shared" && sharedOptions.length > 0 && <RateFilterControls shared options={sharedOptions}
+                            filters={shared} change={(filters) => {
+                                invalidate(); setShared(filters);
+                                setSlots((current) => current.map((slot) => ({ ...slot, rate: "", upgrades: [] })));
+                            }} />}
+                    </fieldset>
                     <fieldset ref={options} className="comparison-options" aria-describedby="comparison-selection">
                         <legend>בחרו בין 2 ל-4 הצעות מחיר</legend>
                         <p id="comparison-selection" role="status">נבחרו {selected.length} מתוך {maxQuotes}</p>
@@ -252,12 +312,24 @@ export default function VenueComparison({ weddingId, entries, onClose }: {
                             {slots.map((slot, index) => {
                                 const entry = entries.find(({ venue }) => String(venue.id) === slot.venueId);
                                 const offer = entry?.quotes.find(({ id }) => String(id) === slot.quoteId);
+                                const filters = mode === "shared" ? shared : slot.filters;
+                                const available = offer ? rateOptions(offer) : [];
+                                const matching = matchingOptions(available, filters);
+                                const eligible = matching.filter((rate) => eligibleRate(rate, guests));
+                                const picked = eligible.find((rate) => rate.key === slot.rate) ?? (eligible.length === 1 ? eligible[0] : undefined);
                                 const title = "הצעה " + ["א׳", "ב׳", "ג׳", "ד׳"][index];
                                 return <fieldset className="comparison-option offer-slot" key={index}>
                                     <legend>{title}</legend>
                                     <label className="ui-field">אולם · {title}
                                         <select className="ui-input" value={slot.venueId}
-                                            onChange={(event) => updateSlot(index, { ...empty, venueId: event.target.value })}>
+                                            onChange={(event) => {
+                                                const id = event.target.value;
+                                                const choices = entries.find(({ venue }) => String(venue.id) === id)?.quotes.filter(
+                                                    ({ id: quoteId }) => !slots.some((other, position) =>
+                                                        position !== index && other.quoteId === String(quoteId)),
+                                                );
+                                                updateSlot(index, { ...empty, venueId: id, quoteId: choices?.length === 1 ? String(choices[0].id) : "" });
+                                            }}>
                                             <option value="">בחירת אולם</option>
                                             {entries.filter(({ quotes }) => quotes.length).map(({ venue }) =>
                                                 <option key={venue.id} value={venue.id}>{venue.name}</option>)}
@@ -265,7 +337,7 @@ export default function VenueComparison({ weddingId, entries, onClose }: {
                                     </label>
                                     <label className="ui-field">בחירת {title}
                                         <select className="ui-input" disabled={!entry} value={slot.quoteId}
-                                            onChange={(event) => updateSlot(index, { quoteId: event.target.value, rate: "", upgrades: [] })}>
+                                            onChange={(event) => updateSlot(index, { quoteId: event.target.value, rate: "", upgrades: [], filters: emptyRateFilters })}>
                                             <option value="">בחירת הצעה</option>
                                             {entry?.quotes.map((quote) => <option key={quote.id} value={quote.id}
                                                 disabled={slots.some((other, position) => position !== index && other.quoteId === String(quote.id))}>
@@ -273,20 +345,33 @@ export default function VenueComparison({ weddingId, entries, onClose }: {
                                             </option>)}
                                         </select>
                                     </label>
-                                    {!!offer?.pricing?.variants?.length && <label className="ui-field">תעריף
-                                        <select className="ui-input" value={slot.rate} onChange={(event) => updateSlot(index, { rate: event.target.value })}>
-                                            <option value="">לפי תנאי ההצעה והתרחיש</option>
-                                            {offer.pricing.variants.map((rate, position) => <option key={position} value={position}
-                                                disabled={!tierAvailable(rate, offer.minimum_guests, guests)}>{rateLabel(rate)}</option>)}
-                                        </select>
-                                    </label>}
+                                    {offer && mode === "individual" && <RateFilterControls options={available} filters={filters}
+                                        change={(value) => updateSlot(index, { filters: value, rate: "", upgrades: [] })} />}
+                                    {offer && !matching.length && <p role="status">אין תעריף להצעה בתנאים שנבחרו.</p>}
+                                    {matching.length > 0 && !eligible.length && <p role="status">התעריפים אינם מתאימים למספר האורחים.</p>}
+                                    {eligible.length > 1 && !picked && <p role="status">יש כמה תעריפים מתאימים. בחרו תעריף להשוואה.</p>}
+                                    {!!matching.length && <div className="venue-rate-matches" aria-label="תעריפים מתאימים">
+                                        {matching.map((option) => {
+                                            const result = estimate?.guests === guests ? estimate.venues[slot.venueId]?.find((row) =>
+                                                row.quote_id === offer?.id && (row.variant_index === null ? "base" : String(row.variant_index)) === option.key) : undefined;
+                                            return <article key={option.key} className="ui-panel venue-rate-match">
+                                                <RateFacts option={option} result={result} />
+                                                {eligible.length !== 1 && <button className="ui-button ui-button--secondary" type="button"
+                                                    aria-pressed={picked?.key === option.key} disabled={!eligible.includes(option)}
+                                                    onClick={() => updateSlot(index, { rate: option.key, upgrades: [] })}>
+                                                    {picked?.key === option.key ? "התעריף נבחר" : "בחירת תעריף"}
+                                                </button>}
+                                            </article>;
+                                        })}
+                                    </div>}
                                     {offer?.service_items?.map((item, position) => item.status === "optional" && item.price != null
                                         && (item.unit === "fixed" || item.unit === "per_guest" || (item.unit === "per_unit" && item.quantity != null))
                                         && <label key={position}><input type="checkbox" checked={slot.upgrades.includes(position)}
-                                            disabled={!tierAvailable(item, offer.minimum_guests, guests)}
+                                            disabled={!tierAvailable(item, Math.max(offer.minimum_guests ?? 0, picked?.variant?.min_guests ?? 0) || null, guests)}
                                             onChange={(event) => updateSlot(index, { upgrades: event.target.checked
                                                 ? [...slot.upgrades, position] : slot.upgrades.filter((value) => value !== position) })} />
                                             {item.name} · {formatVenueMoney(item.price)}</label>)}
+                                    {slot.upgrades.length > 0 && <p>התוספות שנבחרו יחושבו בתוצאות ההשוואה.</p>}
                                     {index >= minQuotes && <button className="ui-button ui-button--text" type="button"
                                         onClick={() => { invalidate(); setSlots(slots.filter((_, position) => position !== index)); }}>
                                         הסרת {title}</button>}
@@ -297,6 +382,7 @@ export default function VenueComparison({ weddingId, entries, onClose }: {
                             onClick={() => { invalidate(); setSlots([...slots, empty]); }}>הוספת הצעה להשוואה</button>}
                     </fieldset>
                     {invalid === "quotes" && <p className="ui-error" role="alert">בחרו בין 2 ל־4 הצעות שונות.</p>}
+                    {rateError && <p className="ui-error" role="alert">בחרו תעריף מתאים לכל הצעה לפני ההשוואה.</p>}
                     <button type="submit" className="ui-button" disabled={loading}>השוו הצעות</button>
                     {loading && <p className="ui-status ui-status--loading" role="status">מחשבים את עלויות ההצעות…</p>}
                     {error && <p className="ui-error" role="alert">{error}</p>}

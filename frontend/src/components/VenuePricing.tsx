@@ -1,21 +1,17 @@
 import { useEffect, useRef, useState } from "react";
 import { formatVenueMoney, serviceStatuses, serviceUnits, venuesApi, type OfferVariant, type VenueQuote, type VenueRateComparison } from "../api/venues";
 import { offerName, pricingIssue } from "./venueOfferFields";
-import { rateDays, rateLabel, ratePeriod } from "./venueRateLabels";
+import { rateLabel, ratePeriod } from "./venueRateLabels";
+import { emptyRateFilters, matchingOptions, optionDays, rateOptions } from "./venueRateOptions";
+import { RateFacts, RateFilterControls } from "./VenueRateSelector";
 
 const chargeLabels = {
     required: "חיוב חל", outside: "מחוץ למדרגת האורחים", unknown: "התחולה או החיוב דורשים בירור",
     optional: "רשות", included: "כלול", excluded: "לא כלול",
 };
 
-function applicableDays(variant?: OfferVariant) {
-    if (variant?.weekdays?.length) return variant.weekdays;
-    if (variant?.event_date) return [(new Date(variant.event_date + "T00:00:00Z").getUTCDay() + 6) % 7];
-    return [];
-}
-
-function firstDay(variant?: OfferVariant) {
-    return Math.min(7, ...applicableDays(variant).map((day) => (day + 1) % 7));
+function firstDay(option: ReturnType<typeof rateOptions>[number]) {
+    return Math.min(7, ...optionDays(option).map((day) => (day + 1) % 7));
 }
 
 function minimumFor(quote: VenueQuote, index: number | null) {
@@ -29,8 +25,8 @@ export default function VenuePricing({ weddingId, venueId, quotes, edit }: {
     const [open, setOpen] = useState(false);
     const [result, setResult] = useState<VenueRateComparison>();
     const [guests, setGuests] = useState("");
-    const [season, setSeason] = useState("");
-    const [day, setDay] = useState("");
+    const [proposal, setProposal] = useState("");
+    const [filters, setFilters] = useState(emptyRateFilters);
     const [priceLimit, setPriceLimit] = useState("");
     const [totalLimit, setTotalLimit] = useState("");
     const [sort, setSort] = useState("total");
@@ -62,21 +58,21 @@ export default function VenuePricing({ weddingId, venueId, quotes, edit }: {
 
     const active = quotes.filter((quote) => !quote.is_archived);
     const proposals = new Map(active.map((quote) => [quote.id, quote]));
-    const seasons = new Set(active.flatMap((quote) => [quote.season, ...(quote.pricing?.variants ?? []).map((rate) => rate.season)])
-        .filter((value): value is string => Boolean(value)));
+    const available = active.filter((quote) => !proposal || proposal === String(quote.id)).flatMap(rateOptions);
+    const candidates = matchingOptions(available, filters);
+    const matching = new Set(candidates.map((option) => `${option.quote.id}:${option.key}`));
     const rows = (result?.rates ?? []).flatMap((row) => {
         const quote = proposals.get(row.quote_id);
         if (!quote) return [];
         const variant = row.variant_index === null ? undefined : quote.pricing?.variants?.[row.variant_index];
         return [{ row, quote, variant, season: variant?.season || (variant ? "" : quote.season) || "" }];
-    }).filter(({ row, variant, season: period }) =>
-        (!season || season === period)
-        && (!day || applicableDays(variant).includes(Number(day)))
+    }).filter(({ row }) =>
+        matching.has(`${row.quote_id}:${row.variant_index ?? "base"}`)
         && (!priceLimit || row.price_per_guest !== null && Number(row.price_per_guest) <= Number(priceLimit))
         && (!totalLimit || row.total_cost !== null && Number(row.total_cost) <= Number(totalLimit)))
         .sort((a, b) => {
             if (sort === "season") return a.season.localeCompare(b.season, "he");
-            if (sort === "day") return firstDay(a.variant) - firstDay(b.variant);
+            if (sort === "day") return firstDay({ quote: a.quote, variant: a.variant, key: "" }) - firstDay({ quote: b.quote, variant: b.variant, key: "" });
             const field = sort === "price" ? "price_per_guest" : "total_cost";
             if (a.row[field] === null) return b.row[field] === null ? 0 : 1;
             return b.row[field] === null ? -1 : Number(a.row[field]) - Number(b.row[field]);
@@ -127,14 +123,24 @@ export default function VenuePricing({ weddingId, venueId, quotes, edit }: {
             {loading && <p role="status">מחשבים תעריפים…</p>}
             {error && <p role="alert" className="ui-error">{error}</p>}
             {result?.expected_guests === null && <p>הזינו מספר אורחים להשוואה.</p>}
+            {active.length > 1 && <label className="ui-field">הצעת מחיר
+                <select className="ui-input" value={proposal} onChange={(event) => {
+                    setProposal(event.target.value); setFilters(emptyRateFilters);
+                }}>
+                    <option value="">כל ההצעות</option>
+                    {active.map((quote) => <option key={quote.id} value={quote.id}>{offerName(quote)} · #{quote.id}</option>)}
+                </select>
+            </label>}
+            <RateFilterControls options={available} filters={filters} change={setFilters} />
+            {!result?.expected_guests && candidates.length > 0 && <div className="venue-rate-matches" aria-label="תעריפים מתאימים">
+                {candidates.map((option) => <article className="ui-panel venue-rate-match" key={`${option.quote.id}:${option.key}`}>
+                    <p>{offerName(option.quote)} · #{option.quote.id}</p>
+                    <RateFacts option={option} />
+                </article>)}
+            </div>}
+            {!result?.expected_guests && !candidates.length && <p>אין תעריפים שמתאימים לסינון.</p>}
             {result?.expected_guests && <>
                 <div className="venue-management-fields">
-                    <label className="ui-field">סינון לפי עונה<select className="ui-input" value={season} onChange={(event) => setSeason(event.target.value)}>
-                        <option value="">כל העונות</option>{[...seasons].map((value) => <option key={value}>{value}</option>)}
-                    </select></label>
-                    <label className="ui-field">סינון לפי יום<select className="ui-input" value={day} onChange={(event) => setDay(event.target.value)}>
-                        <option value="">כל הימים</option>{rateDays.map((name, index) => <option key={name} value={(index + 6) % 7}>{name}</option>)}
-                    </select></label>
                     <label className="ui-field">עד מחיר לאורח<input className="ui-input" type="number" min="0" value={priceLimit} onChange={(event) => setPriceLimit(event.target.value)} /></label>
                     <label className="ui-field">עד עלות כוללת<input className="ui-input" type="number" min="0" value={totalLimit} onChange={(event) => setTotalLimit(event.target.value)} /></label>
                     <label className="ui-field">מיון תעריפים<select className="ui-input" value={sort} onChange={(event) => setSort(event.target.value)}>

@@ -70,3 +70,22 @@ class VenueRateComparisonTests(TestCase):
         self.assertEqual(self.client.get(self.url, {"guests": 0}).status_code, 400)
         self.assertEqual(self.client.get(self.url.replace(f"/venues/{self.venue.pk}/",
             f"/venues/{self.foreign_quote.venue_id}/")).status_code, 404)
+
+    def test_cross_rate_scenario_matches_internal_pricing_and_supports_explicit_base(self):
+        quote = VenueQuote.objects.create(venue=self.venue, minimum_guests=100, price_per_guest="110",
+            additional_costs=0, pricing={"vat_mode": "included", "variants": [
+                {"label": "Winter", "adult_price": "90.00", "min_guests": 120},
+            ]})
+        endpoint = f"/api/weddings/{self.wedding.pk}/venues/compare/"
+        payload = {"expected_guests": 100, "quote_ids": [quote.pk, self.foreign_quote.pk], "rate_scenario": True,
+                   "variants": {str(quote.pk): 0}}
+        payload["quote_ids"][1] = self.equal_minimum.pk
+        response = self.client.post(endpoint, payload, format="json")
+        self.assertEqual(response.status_code, 200, response.data)
+        row = next(row for row in response.json()["comparisons"] if row["quote_id"] == quote.pk)
+        self.assertEqual((row["minimum_guests"], row["total_cost"]), (120, "10800.00"))
+        payload["variants"][str(quote.pk)] = None
+        response = self.client.post(endpoint, payload, format="json")
+        self.assertEqual(response.status_code, 200, response.data)
+        row = next(row for row in response.json()["comparisons"] if row["quote_id"] == quote.pk)
+        self.assertEqual(row["total_cost"], "11000.00")

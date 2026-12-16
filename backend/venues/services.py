@@ -113,7 +113,8 @@ def estimate_offer(quote, expected_guests, selected_indices, variant_index=None,
         if selected and item["status"] != "optional":
             raise ValidationError({"upgrades": "Only optional services can be selected."})
         required = item["status"] == "extra_cost"
-        if rate_comparison and charge_applicability(item, billable) == "unknown":
+        if rate_comparison and (charge_applicability(item, billable) == "unknown"
+                                or selected and item.get("conditions", "").strip()):
             if "charge_scope" not in issues:
                 issues.append("charge_scope")
             continue
@@ -237,10 +238,10 @@ def compare_venue_rates(quotes, guests):
     return rows
 
 
-def compare_quotes_for_user(*, user, wedding_id, expected_guests, quote_ids, upgrades=None, variants=None, revisions=None):
+def compare_quotes_for_user(*, user, wedding_id, expected_guests, quote_ids, upgrades=None, variants=None, revisions=None, rate_scenario=False):
     """Compare saved offers in one wedding without writing quote or budget data."""
     quotes = scoped_comparison_quotes(user, wedding_id, quote_ids)
-    return calculate_comparison(quotes, expected_guests, upgrades, variants, revisions)
+    return calculate_comparison(quotes, expected_guests, upgrades, variants, revisions, rate_scenario)
 
 
 def scoped_comparison_quotes(user, wedding_id, quote_ids):
@@ -252,7 +253,7 @@ def scoped_comparison_quotes(user, wedding_id, quote_ids):
     return quotes
 
 
-def calculate_comparison(quotes, expected_guests, upgrades=None, variants=None, revisions=None):
+def calculate_comparison(quotes, expected_guests, upgrades=None, variants=None, revisions=None, rate_scenario=False):
     def money(value):
         return format(value, ".2f") if value is not None else None
 
@@ -269,8 +270,9 @@ def calculate_comparison(quotes, expected_guests, upgrades=None, variants=None, 
                     matches = False
                 if not matches:
                     raise ValidationError({"revisions": "An offer changed. Reload it before comparing."})
+            variant_index = (variants or {}).get(str(quote.pk))
             rate, billable, meals, subtotal, issues, estimated, variant, breakdown = estimate_offer(
-                quote, expected_guests, selected_indices, (variants or {}).get(str(quote.pk)),
+                quote, expected_guests, selected_indices, variant_index, rate_comparison=rate_scenario,
             )
             total = None if issues else subtotal
             row = {
@@ -278,7 +280,7 @@ def calculate_comparison(quotes, expected_guests, upgrades=None, variants=None, 
                 "venue_id": quote.venue_id,
                 "venue_name": quote.venue.name,
                 "event_date": quote.event_date.isoformat() if quote.event_date else None,
-                "minimum_guests": quote.minimum_guests,
+                "minimum_guests": comparison_minimum(quote, variant_index) if rate_scenario else quote.minimum_guests,
                 "price_per_guest": money(rate),
                 "additional_costs": money(quote.additional_costs),
                 "notes": quote.notes,
