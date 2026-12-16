@@ -51,7 +51,7 @@ const guestTierFields = [
 ];
 export const variantFields: Field[] = [
     field("season", "עונת תעריף"), ...guestTierFields,
-    { ...field("label", "שם חלופת המחיר"), required: true }, field("weekdays", "ימי השבוע", "days"),
+    field("label", "שם תעריף מותאם (רשות)"), field("weekdays", "ימי השבוע", "days"),
     field("event_date", "תאריך ספציפי", "date"), field("date_from", "תחילת טווח", "date"),
     field("date_to", "סוף טווח", "date"), certainty, money("adult_price", "מחיר לאורח מבוגר"),
     money("child_price", "מחיר מנת ילד"), money("infant_price", "מחיר לתינוק"), field("conditions", "תנאי התעריף", "notes"),
@@ -107,7 +107,8 @@ const issueLabels: Record<string, string> = {
     minimum_guests: "מינימום אורחים חסר", price_per_guest: "תעריף למבוגר חסר",
     additional_costs: "עלויות נוספות מרוכזות לא ידועות", vat: "מידע המע״מ חסר",
     required_extra: "יש חיוב חובה שטרם תומחר", additional_guest_threshold: "חסרה כמות הבסיס לתעריף אורחים נוספים",
-    rate_selection: "נדרשת בחירה של חלופת מחיר", discount: "ההנחה גבוהה מהסכומים הידועים",
+    charge_scope: "תחולת אחד החיובים דורשת בירור",
+    rate_selection: "נדרשת בחירה של תעריף", discount: "ההנחה גבוהה מהסכומים הידועים",
 };
 export const pricingIssue = (issue: string) => issueLabels[issue] ?? "נדרש אימות של פרטי התמחור";
 

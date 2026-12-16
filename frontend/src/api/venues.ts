@@ -90,6 +90,13 @@ export type ComparedQuote = QuoteInput & {
     meals_cost: string | null; total_cost: string | null; difference_from_cheapest: string | null; pricing_issues?: string[]; known_subtotal?: string | null; rate_label?: string; estimated?: boolean;
     price_breakdown?: Partial<Record<"fixed_fee" | "minimum_charge" | "discount" | "extras_before_vat" | "tax_final_extras" | "vat_added", string | null>>;
 };
+export type VenueRateResult = {
+    quote_id: number; variant_index: number | null; minimum_guests: number | null; below_minimum: boolean;
+    price_per_guest: string | null; applicable: boolean; estimated: boolean; issues: string[];
+    total_cost: string | null; known_subtotal: string | null; effective_cost: string | null; difference: string | null;
+    charges: { name: string; applicability: "required" | "outside" | "unknown" | "optional" | "included" | "excluded"; amount: string | null }[];
+};
+export type VenueRateComparison = { expected_guests: number | null; rates: VenueRateResult[] };
 export type VenueComparison = {
     expected_guests: number; comparisons: ComparedQuote[];
     cheapest_quote_id: number | null; cheapest_quote_label: "Lowest known calculated cost";
@@ -263,6 +270,16 @@ export function venuesApi(weddingId: number) {
     const base = `/api/weddings/${weddingId}/venues/`;
     const quoteBase = (venueId: number) => `${base}${venueId}/quotes/`;
     return {
+        compareRates: async (venueId: number, guests: string, signal: AbortSignal) => {
+            const query = guests ? `?guests=${encodeURIComponent(guests)}` : "";
+            const data = await request(`${base}${venueId}/rates/${query}`, signal);
+            if (!record(data) || !Array.isArray(data.rates)
+                || (data.expected_guests !== null && !Number.isSafeInteger(data.expected_guests))) {
+                throw new VenueApiError("לא התקבלה תוצאת תמחור תקינה.");
+            }
+            return data as VenueRateComparison;
+        },
+        offerTemplateUrl: base + "offers/template/",
         async list(signal: AbortSignal) { return list(await request(base, signal), isVenue); },
         async compare(scenario: ComparisonScenario, signal: AbortSignal) {
             const { expected_guests, quote_ids } = scenario;

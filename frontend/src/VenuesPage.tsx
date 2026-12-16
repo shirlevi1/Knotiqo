@@ -4,7 +4,6 @@ import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { formatVenueMoney, venuesApi, VenueApiError, venueStatuses, offerStatuses, type QuoteInput, type Venue, type VenueQuote } from "./api/venues";
 import { VenueForm } from "./components/VenueForms";
 import VenueExportButton from "./components/VenueExportButton";
-import { venueTemplateUrl } from "./api/venueImport";
 import VenueOfferForm from "./components/VenueOfferForm";
 import VenueOfferDetails from "./components/VenueOfferDetails";
 import { offerDate, offerName } from "./components/venueOfferFields";
@@ -12,6 +11,7 @@ import VenueComparison from "./components/VenueComparison";
 import VenueGallery, { VenuePhoto } from "./components/VenueGallery";
 import "./VenuesPage.css";
 
+const VenuePricing = lazy(() => import("./components/VenuePricing"));
 const VenueImportWizard = lazy(() => import("./components/VenueImportWizard"));
 
 type Entry = { venue: Venue; quotes: VenueQuote[]; quoteError?: string };
@@ -62,7 +62,7 @@ function WeddingVenues({ weddingId, weddingName, initialVenueId, initialComparis
     const [error, setError] = useState("");
     const [success, setSuccess] = useState("");
     const [attempt, setAttempt] = useState(0);
-    const [importing, setImporting] = useState(false);
+    const [importing, setImporting] = useState<"manual" | "smart" | null>(null);
     const [selectedId, setSelectedId] = useState<number | null>(initialVenueId ?? null);
     const [comparing, setComparing] = useState(initialComparison);
     const [editor, setEditor] = useState<Editor | null>(null);
@@ -202,20 +202,23 @@ function WeddingVenues({ weddingId, weddingName, initialVenueId, initialComparis
                     onClick={() => { closeEditor(); setAttempt((value) => value + 1); }}>רענון הרשימה</button>
                 <button className="ui-button ui-button--secondary" type="button" disabled={busy || loading || !!editor}
                     onClick={() => setComparing(true)}>השוואת אולמות</button>
-                <a className="ui-button ui-button--secondary" href={venueTemplateUrl(weddingId)} download>
+                <a className="ui-button ui-button--secondary" href={api.offerTemplateUrl} download>
                     הורדת תבנית הצעות מחיר
                 </a>
                 <button className="ui-button ui-button--secondary" type="button" disabled={busy || loading || !!editor}
-                    onClick={() => { setError(""); setSuccess(""); setImporting(true); }}>ייבוא הצעות מאקסל</button>
+                    onClick={() => { setError(""); setSuccess(""); setImporting("manual"); }}>ייבוא הצעות מאקסל</button>
+                <button className="ui-button ui-button--secondary" type="button" disabled={busy || loading || !!editor}
+                    onClick={() => { setError(""); setSuccess(""); setImporting("smart"); }}>ייבוא חכם עם AI</button>
                 <VenueExportButton weddingId={weddingId} label="ייצוא כל ההצעות לאקסל"
                     disabled={loading || !rows.some(({ quotes }) => quotes.length)} />
                 {!loading && !rows.some(({ quotes, quoteError }) => quotes.length || quoteError) && <p>אפשר לייצא לאחר שמירת הצעת מחיר.</p>}
             </div>}
 
             {importing ? <Suspense fallback={<p className="ui-status" role="status">טוענים את הייבוא…</p>}>
-                <VenueImportWizard weddingId={weddingId} onClose={() => setImporting(false)}
+                <VenueImportWizard key={importing} weddingId={weddingId} smart={importing === "smart"}
+                    onManual={() => setImporting("manual")} onClose={() => setImporting(null)}
                 onImported={(result) => {
-                    setImporting(false);
+                    setImporting(null);
                     setAttempt((value) => value + 1);
                     setSuccess(`הייבוא הסתיים. נוצרו ${result.venues_created} אולמות ו־${result.offers_created} הצעות. עודכנו ${result.offers_updated} הצעות.`);
                 }} /></Suspense> : loading ? <p className="ui-status ui-status--loading" role="status">טוענים אולמות והצעות מחיר…</p>
@@ -277,6 +280,11 @@ function WeddingVenues({ weddingId, weddingName, initialVenueId, initialComparis
                                         closeEditor(); setSuccess("הצעת המחיר נשמרה.");
                                     });
                                 }} />}
+                            {!editor && selected.quotes.some((quote) => !quote.is_archived) &&
+                                <Suspense key={`pricing-${selected.venue.id}`} fallback={<p role="status">טוענים תמחור…</p>}>
+                                    <VenuePricing weddingId={weddingId} venueId={selected.venue.id} quotes={selected.quotes}
+                                        edit={(quote) => setEditor({ kind: "quote", venueId: selected.venue.id, quote })} />
+                                </Suspense>}
                             <ul className="venue-quote-list" hidden={editor?.kind === "quote"}>
                                 {[...selected.quotes].sort((a, b) => Number(!!a.is_archived) - Number(!!b.is_archived)
                                     || Number(!!b.is_preferred) - Number(!!a.is_preferred) || b.id - a.id).map((quote) => (

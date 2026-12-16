@@ -8,6 +8,7 @@ from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 from rest_framework.exceptions import APIException
 
+from .rate_labels import rate_label
 from .services import calculate_comparison, find_variant, service_charge
 
 
@@ -159,7 +160,7 @@ class OfferWorkbook:
 def build_offer_workbook(offers, comparison=None, scenario=None):
     writer = OfferWorkbook()
     summary = writer.sheet("סיכום הצעות", (
-        "אולם", "מזהה הצעה", "הצעה", "סטטוס", "תאריך הצעה", "תאריך אירוע", "חלופות מחיר", "מינימום אורחים",
+        "אולם", "מזהה הצעה", "הצעה", "סטטוס", "תאריך הצעה", "תאריך אירוע", "תעריפים", "מינימום אורחים",
         "מחיר מבוגר", "מחיר ילד", "מע״מ", "אורחים בתרחיש", "עלות מחושבת", "סכום חלקי", "מצב החישוב",
         "מקדמות מוצעות", "עלויות מרוכזות", "מועדפת", "בארכיון", "עודכן", "תוקף", "עונה", "כמות בהצעה", "הערות",
     ), (24, 12, 24, 16, 15, 15, 32, 15, 16, 16, 22, 15, 18, 18, 34, 18, 18, 12, 12, 22, 15, 14, 15, 45))
@@ -197,7 +198,7 @@ def build_offer_workbook(offers, comparison=None, scenario=None):
         child = selected_rate.get("child_price") if selected_rate else offer.pricing.get("child_price")
         adult = selected_rate.get("adult_price") if selected_rate else offer.price_per_guest
         writer.row(summary, (*prefix, STATUS[offer.status], offer.proposal_date, offer.event_date,
-            joined(*(joined(rate["label"], conditions(rate)) for rate in variants)), offer.minimum_guests,
+            joined(*(joined(rate_label(rate), conditions(rate)) for rate in variants)), offer.minimum_guests,
             number(result.get("price_per_guest", adult)), number(child), quote_vat(offer), guests,
             number(result.get("total_cost")), number(result.get("known_subtotal")), status_text(result),
             deposit_value(offer), offer.additional_costs, "כן" if offer.is_preferred else "לא",
@@ -234,7 +235,7 @@ def write_cost_rows(writer, sheet, prefix, offer, result, selected):
     for rate in offer.pricing.get("variants", []):
         for key, label in (("adult_price", "מבוגר"), ("child_price", "ילד"), ("infant_price", "תינוק")):
             if key == "adult_price" or rate.get(key) is not None:
-                row("חלופת מחיר", f'{rate["label"]} · {label}', "לאורח", conditions(rate),
+                row("תעריף", f'{rate_label(rate)} · {label}', "לאורח", conditions(rate),
                     price=rate.get(key), cert=certainty(rate))
     row("עלויות מרוכזות", "עלויות נוספות", "קבוע", price=offer.additional_costs,
         total=offer.additional_costs, inclusion="עלות חובה נפרדת")
@@ -298,7 +299,7 @@ def write_comparison(writer, sheet, offers, results, guests, scenario):
     row("אולם", lambda offer, _: offer.venue.name)
     row("תאריך האירוע", lambda offer, _: offer.event_date, DATE)
     row("יום האירוע השמור", lambda offer, _: DAYS[offer.event_date.weekday()] if offer.event_date else None)
-    row("חלופת תמחור", lambda _, result: result.get("rate_label"))
+    row("תעריף", lambda _, result: result.get("rate_label"))
     row("תרחיש אורחים (תעריף מבוגר)", lambda *_: guests)
     row("מינימום אורחים", lambda offer, _: offer.minimum_guests)
     row("אורחים לחיוב", lambda _, result: result["billable_guests"])

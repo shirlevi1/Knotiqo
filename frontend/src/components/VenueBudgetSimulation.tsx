@@ -1,3 +1,4 @@
+import { rateLabel } from "./venueRateLabels";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { budgetApi, type Simulation } from "../api/budget";
 import { formatVenueMoney, venuesApi, type Venue, type VenueQuote } from "../api/venues";
@@ -97,10 +98,10 @@ export default function VenueBudgetSimulation({ weddingId, attendees }: { weddin
                 {quotes?.map((quote) =>
                     <option key={quote.id} value={quote.id}>{offerName(quote)} · #{quote.id} · {quote.event_date ?? "ללא תאריך"} · {formatVenueMoney(quote.price_per_guest)} לאורח</option>)}
             </select></label>
-            {!!offer?.pricing?.variants?.length && <label className="ui-field">חלופת מחיר
+            {!!offer?.pricing?.variants?.length && <label className="ui-field">תעריף
                 <select className="ui-input" value={variant} onChange={(event) => { invalidate(); setVariant(event.target.value); }}>
                     <option value="">לפי התאריך השמור בהצעה</option>
-                    {offer.pricing.variants.map((rate, index) => <option key={index} value={index}>{rate.label}</option>)}
+                    {offer.pricing.variants.map((rate, index) => <option key={index} value={index}>{rateLabel(rate)}</option>)}
                 </select>
             </label>}
             <label className="ui-field">מספר אורחים לחישוב<input className="ui-input" type="number" name="expected_guests"

@@ -1,0 +1,19 @@
+# Smart venue XLSX import
+
+The venue page offers a smart import alongside the existing rule-based import. Smart import uses the application's Gemini Developer API model, `gemini-3.5-flash-lite` by default, and server-side `GEMINI_API_KEY`. Set `GEMINI_VENUE_IMPORT_MODEL` to select a different Gemini model with structured JSON support. It uses no tools. A user must select the venue sheets and consent to sending their contents before the provider is called.
+
+The shared XLSX package guard rejects unsupported packages and bounds decompression. The parser reads selected sheet coordinates, merged ranges, table ranges, formatting clues, formula text and available cached results locally. The provider receives bounded literal cells, coordinates, layout metadata, and markers for formula locations. It receives neither formula text nor cached results. Guest/contact sheets identified by supported names or header patterns are blocked, and common phone, email and URL cells are excluded. Screen selected sheets for personal data before consenting. The app does not store upload contents or persist provenance from the review screen.
+
+| Endpoint under `/api/weddings/{id}/venues/offers/import/ai/` | Multipart data |
+| --- | --- |
+| `POST analyze/` | XLSX `workbook`, `selection` JSON containing `sheets` and `consent: true` |
+| `POST preview/` | `review` JSON containing edited rows, plus optional existing match config |
+| `POST confirm/` | Same `review` and config, the signed preview `token`, and import `decisions` |
+
+The provider contract is `{rows, questions}`. Each row is `{table, venue_key, offer_key, fields}` and each field is `{key, value, sheet, cell, certainty, explanation}`. Supported certainty values are `direct`, `context`, and `uncertain`. Values must match a literal cell on a selected sheet. An invalid reference, invented value, summary price or ambiguous value remains blank. A merged-cell value points to its anchor. VAT suggestions require a nearby VAT label. Existing serializers and pricing services own canonical validation and totals.
+
+Before review, the smart importer expands explicit weekday lists and ranges into canonical weekdays. It can verify literal price rows from a venue-column matrix with a guest-minimum heading and vertically merged weekday labels. Recognized charge rows immediately below that matrix use the same venue columns. Charge status remains unknown unless explicitly supplied. These findings retain their original coordinates, including the merged anchors. The importer assigns temporary proposal identifiers when the venue and proposal grouping are supported by the layout. It flags unresolved links for manual review.
+
+Reviewed rows contain the four row keys above, with `fields` now a mapping from canonical field keys to user-reviewed strings. Blank values remain absent. Reviewing the proposed grouping is required in the UI. Existing preview and confirmation services handle eligibility, duplicate and matching decisions, revisions, and one atomic save. No financial records are created.
+
+One analysis allows up to three attempts with exponential backoff and jitter for transient failures. Each attempt has a timeout of up to 25 seconds within a 55-second retry budget. A quota response is retried only when Gemini supplies a Retry-After delay that fits the remaining budget. Each request is limited to 1,500 cells, 80 KB of model input data and 12,000 output tokens. Repeated attempts may count toward provider usage. The five-per-hour quota is per user and wedding on the configured Django cache. A multi-worker deployment needs a shared cache to enforce that quota across workers. API billing follows the provider's token usage. Formula-derived prices, arbitrarily embedded amounts in prose, and unsupported workbook layouts need manual review or the existing import flow.

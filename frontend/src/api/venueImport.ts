@@ -23,7 +23,7 @@ export type ImportOffer = ImportRecord & {
     data: {
         title?: string; event_date?: string; proposal_date?: string; minimum_guests?: number; season?: string;
         price_per_guest?: string; additional_costs?: string; notes?: string;
-        pricing?: { variants?: { label: string; adult_price?: string; season?: string; min_guests?: number; max_guests?: number }[] };
+        pricing?: { variants?: { label: string; adult_price?: string; season?: string; weekdays?: number[]; date_from?: string; date_to?: string; event_date?: string; conditions?: string; min_guests?: number; max_guests?: number }[] };
         service_items?: { name: string; category: string; status: string; price?: string }[];
         installments?: { label: string; amount?: string }[];
         terms?: {
@@ -55,6 +55,17 @@ export type ImportDecisions = { venues: Record<string, Action>; offers: Record<s
 export type ImportResult = { venues_created: number; offers_created: number; offers_updated: number };
 
 const messages: Record<string, string> = {
+    ai_sheet: "בחרו גיליונות של הצעות מחיר ואשרו שליחה ל־Google Gemini.",
+    ai_limit: "הגיליון גדול מדי לניתוח או שמכסת הניתוחים מוצתה. אפשר לבחור פחות גיליונות או להשתמש בייבוא רגיל.",
+    ai_config: "החיבור ל־Gemini עדיין אינו מוגדר. פנו למנהלי המערכת או המשיכו בייבוא רגיל.",
+    ai_auth: "Gemini דחה את פרטי הגישה. פנו למנהלי המערכת או המשיכו בייבוא רגיל.",
+    ai_model: "מודל Gemini שהוגדר אינו זמין לחשבון. פנו למנהלי המערכת או המשיכו בייבוא רגיל.",
+    ai_quota: "מכסת הבקשות של Gemini מוצתה כרגע. נסו שוב מאוחר יותר או המשיכו בייבוא רגיל.",
+    ai_timeout: "ניתוח הגיליון חרג מזמן ההמתנה. נסו שוב עם פחות גיליונות או המשיכו בייבוא רגיל.",
+    ai_network: "השרת לא הצליח להתחבר ל־Gemini. נסו שוב בעוד רגע או המשיכו בייבוא רגיל.",
+    ai_provider: "Gemini לא הצליח להשלים את הניתוח. נסו שוב בעוד רגע או המשיכו בייבוא רגיל.",
+    ai_invalid_output: "לא התקבל מבנה תקין מהניתוח. נסו גיליון מצומצם יותר או ייבוא רגיל.",
+    ai_review: "בדקו את הרשומות והמזהים לפני הכנת התצוגה המקדימה.",
     request_size: "הקובץ גדול מדי. אפשר להעלות עד 2 MB.",
     file_size: "יש לבחור קובץ XLSX שגודלו עד 2 MB.",
     unsupported_file: "יש לבחור קובץ XLSX.",
@@ -71,15 +82,14 @@ const messages: Record<string, string> = {
 };
 
 const path = (wedding: number) => `/api/weddings/${wedding}/venues/offers/`;
-export const venueTemplateUrl = (wedding: number) => path(wedding) + "template/";
 
-export async function venueImport<T>(wedding: number, step: "inspect" | "preview" | "confirm",
+export async function venueImport<T>(wedding: number, step: "inspect" | "preview" | "confirm" | "ai/analyze" | "ai/preview" | "ai/confirm",
     file: File, signal: AbortSignal, options: Record<string, unknown> = {}): Promise<T> {
     const csrf = await fetch("/api/auth/csrf/", { signal, credentials: "same-origin" });
     const token = getCsrfToken();
     if (!csrf.ok || !token) throw new Error("יש להתחבר מחדש כדי לייבא הצעות.");
     const body = new FormData();
-    body.set("workbook", file);
+    if (step !== "ai/preview" && step !== "ai/confirm") body.set("workbook", file);
     for (const [key, value] of Object.entries(options)) {
         body.set(key, typeof value === "string" ? value : JSON.stringify(value));
     }

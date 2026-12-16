@@ -132,7 +132,7 @@ class DetailedOfferTests(TestCase):
         ]})
         rows = self.compare([offer["id"], self.above_minimum.pk]).json()["comparisons"]
         row = next(row for row in rows if row["quote_id"] == offer["id"])
-        self.assertEqual(row["rate_label"], "Specific date")
+        self.assertEqual(row["rate_label"], "02/11/2027")
         self.assertEqual(row["meals_cost"], "44200.00")
         self.assertEqual(row["price_breakdown"]["vat_added"], "8982.00")
         self.assertEqual(row["total_cost"], "59182.00")

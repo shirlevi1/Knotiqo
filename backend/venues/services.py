@@ -7,6 +7,7 @@ from rest_framework.exceptions import ValidationError
 from weddings.services import weddings_for_user
 
 from .models import Venue, VenueImage, VenueQuote
+from .rate_labels import rate_label
 
 
 def venues_for_user(*, user, wedding_id):
@@ -81,11 +82,12 @@ def service_charge(item, billable):
     return Decimal(item["price"]) * Decimal(factor)
 
 
-def estimate_offer(quote, expected_guests, selected_indices, variant_index=None):
+def estimate_offer(quote, expected_guests, selected_indices, variant_index=None, *, rate_comparison=False):
     pricing = quote.pricing
     issues = []
-    billable = max(expected_guests, quote.minimum_guests) if quote.minimum_guests is not None else None
-    variant = find_variant(quote, variant_index, issues, billable)
+    minimum = comparison_minimum(quote, variant_index) if rate_comparison else quote.minimum_guests
+    billable = max(expected_guests, minimum) if minimum is not None else None
+    variant = None if rate_comparison and variant_index is None else find_variant(quote, variant_index, issues, billable)
     rate = Decimal(variant["adult_price"]) if variant and variant.get("adult_price") is not None else (
         quote.price_per_guest if variant is None and "rate_selection" not in issues else None
     )
@@ -111,6 +113,10 @@ def estimate_offer(quote, expected_guests, selected_indices, variant_index=None)
         if selected and item["status"] != "optional":
             raise ValidationError({"upgrades": "Only optional services can be selected."})
         required = item["status"] == "extra_cost"
+        if rate_comparison and charge_applicability(item, billable) == "unknown":
+            if "charge_scope" not in issues:
+                issues.append("charge_scope")
+            continue
         if not (selected or required):
             continue
         if not selected and guest_tier_applies(item, billable) is False:
@@ -163,6 +169,72 @@ def estimate_offer(quote, expected_guests, selected_indices, variant_index=None)
         "vat_added": vat_added,
     }
     return rate, billable, meals, subtotal, issues, estimated, variant, breakdown
+
+
+def comparison_minimum(quote, index):
+    variant = quote.pricing.get("variants", [])[index] if index is not None else {}
+    values = [value for value in (quote.minimum_guests, variant.get("min_guests")) if value is not None]
+    return max(values) if values else None
+
+
+def charge_applicability(item, billable):
+    applicability = guest_tier_applies(item, billable)
+    if applicability is False:
+        return "outside"
+    if item["status"] in {"included", "excluded", "optional"}:
+        return item["status"]
+    if applicability is None or item.get("conditions", "").strip() or item["status"] == "unknown":
+        return "unknown"
+    return "required"
+
+
+def compare_venue_rates(quotes, guests):
+    def money(value):
+        return format(value.quantize(Decimal(".01"), rounding=ROUND_HALF_UP), ".2f") if value is not None else None
+
+    rows = []
+    with localcontext(Context(prec=40)):
+        for quote in quotes:
+            variants = quote.pricing.get("variants", [])
+            indices = list(range(len(variants)))
+            if not variants or quote.price_per_guest is not None:
+                indices.insert(0, None)
+            for index in indices:
+                variant = variants[index] if index is not None else None
+                minimum = comparison_minimum(quote, index)
+                billable = max(guests, minimum) if minimum is not None else None
+                applicable = variant is None or guest_tier_applies(variant, billable) is not False
+                row = {
+                    "quote_id": quote.pk, "variant_index": index, "minimum_guests": minimum,
+                    "below_minimum": minimum is not None and guests < minimum,
+                    "price_per_guest": money(Decimal(variant["adult_price"]) if variant and variant.get("adult_price") is not None
+                                             else quote.price_per_guest if variant is None else None),
+                    "applicable": applicable, "charges": [], "issues": [], "estimated": False,
+                    "total_cost": None, "known_subtotal": None, "effective_cost": None, "difference": None,
+                }
+                if applicable:
+                    _, _, _, subtotal, issues, estimated, _, _ = estimate_offer(
+                        quote, guests, [], index, rate_comparison=True,
+                    )
+                    row.update(issues=issues, estimated=estimated)
+                    if issues:
+                        row["known_subtotal"] = money(subtotal)
+                    else:
+                        row["total_cost"] = money(subtotal)
+                        if subtotal is not None:
+                            row["effective_cost"] = money(subtotal / guests)
+                    for item in quote.service_items:
+                        scope = charge_applicability(item, billable)
+                        row["charges"].append({"name": item["name"], "applicability": scope,
+                                               "amount": money(service_charge(item, billable)) if scope == "required" else None})
+                rows.append(row)
+        totals = [Decimal(row["total_cost"]) for row in rows if row["total_cost"] is not None]
+        if totals:
+            cheapest = min(totals)
+            for row in rows:
+                if row["total_cost"] is not None:
+                    row["difference"] = money(Decimal(row["total_cost"]) - cheapest)
+    return rows
 
 
 def compare_quotes_for_user(*, user, wedding_id, expected_guests, quote_ids, upgrades=None, variants=None, revisions=None):
@@ -222,7 +294,7 @@ def calculate_comparison(quotes, expected_guests, upgrades=None, variants=None, 
             if estimated:
                 row["estimated"] = True
             if variant:
-                row["rate_label"] = variant["label"]
+                row["rate_label"] = rate_label(variant)
             priced.append((total, quote.pk, row))
         priced.sort(key=lambda entry: (entry[0] is None, entry[0], entry[1]))
         cheapest_total, cheapest_id, _ = priced[0]

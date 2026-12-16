@@ -1,3 +1,4 @@
+import { isGenericRateLabel, rateLabel } from "./venueRateLabels";
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import {
     VenueApiError, type OfferClause, type OfferInstallment, type OfferPricing, type OfferQuestion, type OfferService, type OfferTerms,
@@ -43,10 +44,21 @@ function Collection({ title, prefix, fields, rows, setRows, next, defaults, grou
     next: () => number; defaults?: object; group?: ServiceGroup; show?: (row: Row) => boolean; quickFields?: string[];
 }) {
     const basic = quickFields ? fields.filter(({ name }) => quickFields.includes(name)) : fields;
+    const [labels, setLabels] = useState<Record<number, string>>({});
+    const isRate = prefix === "variant.";
     return <>
-        {(show ? rows.filter(show) : rows).map(({ id, value }, index) => <fieldset className="offer-entry ui-fieldset" key={id}>
-            <legend>{title} {index + 1}</legend>
-            <Inputs fields={basic} prefix={prefix + id + "."} values={value} />
+        {(show ? rows.filter(show) : rows).map(({ id, value }, index) => <fieldset className="offer-entry ui-fieldset" key={id}
+            onChange={isRate ? (event) => {
+                const form = event.currentTarget.form;
+                if (!form) return;
+                const label = rateLabel(readFields(new FormData(form), fields, prefix + id + ".") as Partial<OfferVariant>);
+                setLabels((current) => ({ ...current, [id]: label }));
+            } : undefined}>
+            <legend>{isRate ? labels[id] ?? rateLabel(value as Partial<OfferVariant> ?? {}) : `${title} ${index + 1}`}</legend>
+            <Inputs fields={basic} prefix={prefix + id + "."} values={isRate
+                ? { ...value, label: isGenericRateLabel((value as OfferVariant | undefined)?.label ?? "")
+                    ? "" : (value as OfferVariant | undefined)?.label }
+                : value} />
             {quickFields && <details className="offer-section">
                 <summary>פרטים נוספים לפריט</summary>
                 <Inputs fields={fields.filter(({ name }) => !quickFields.includes(name))}
@@ -113,7 +125,8 @@ export default function VenueOfferForm({ initial, onSave, onCancel }: {
         const readRows = (rows: Row[], fields: Field[], prefix: string) => rows.map(({ id }) =>
             readFields(data, fields, prefix + id + "."));
         const pricing = readFields(data, pricingFields, "pricing.") as OfferPricing;
-        const pricingVariants = readRows(variants, variantFields, "variant.") as OfferVariant[];
+        const pricingVariants = (readRows(variants, variantFields, "variant.") as OfferVariant[])
+            .map((rate) => ({ ...rate, label: rate.label || "תעריף" }));
         if (pricingVariants.length) pricing.variants = pricingVariants;
         const hasPricing = Object.values(pricing).some((value) => value != null);
         const terms = readFields(data, [...termFields, quotedWeekdayField, paymentConditions], "terms.") as OfferTerms;
@@ -186,7 +199,7 @@ export default function VenueOfferForm({ initial, onSave, onCancel }: {
             </details>
             <details open className="offer-section"><summary>מחיר מנה ומחירים לפי ימים</summary>
                 <Inputs fields={basePrice} values={initial} />
-                <Collection title="חלופת מחיר" prefix="variant." rows={variants} setRows={setVariants}
+                <Collection title="תעריף" prefix="variant." rows={variants} setRows={setVariants}
                     fields={variantFields} next={next} />
                 <details className="offer-section"><summary>מע״מ, הנחות ותעריפים נוספים</summary>
                     <Inputs fields={pricingFields} prefix="pricing." values={initial?.pricing} />

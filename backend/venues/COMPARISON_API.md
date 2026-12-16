@@ -104,3 +104,9 @@ See [detailed venue offers](OFFER_API.md) for the quote data contract and [XLSX 
 - `415` for unsupported content types.
 
 Session CSRF handling can reject malformed JSON before the wedding lookup.
+
+## Rates within one venue
+
+GET `/api/weddings/{wedding_id}/venues/{venue_id}/rates/?guests=120` compares the saved rates of active offers in one venue. Without the query parameter, the scenario uses the sum of party sizes from the wedding's active guest list. An empty guest list requires a manual count.
+
+The calculation uses the greater of the offer commitment and the rate minimum, when supplied. A rate above its maximum is marked inapplicable. Optional services are listed separately. Guest-tier charges use the billable count. A charge with unresolved applicability leaves the estimate partial and is excluded from the ranking. Effective price divides the complete estimate by expected guests. The cheapest comparison uses only complete, applicable totals.

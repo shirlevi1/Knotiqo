@@ -1,3 +1,4 @@
+import { rateLabel } from "./venueRateLabels";
 import { certainties, formatVenueMoney, serviceSources, serviceStatuses, serviceUnits, type VenueQuote } from "../api/venues";
 import { clauseFields, guaranteeFields, offerDate, paymentConditions, pricingFields, quotedWeekdayField, termFields, weekdays } from "./venueOfferFields";
 
@@ -29,7 +30,7 @@ export default function VenueOfferDetails({ offer, alternatives }: { offer: Venu
             </dl>
             <Facts fields={pricingFields} value={pricing} />
             {pricing?.variants?.map((variant, index) => <p key={index}>
-                <strong>{variant.label}</strong> · {formatVenueMoney(variant.adult_price)} · {variant.certainty ? certainties[variant.certainty] : "ודאות לא צוינה"}
+                <strong>{rateLabel(variant)}</strong> · {formatVenueMoney(variant.adult_price)} · {variant.certainty ? certainties[variant.certainty] : "ודאות לא צוינה"}
                 {variant.event_date && <> · {offerDate(variant.event_date)}</>}
                 {variant.date_from && variant.date_to && <> · {offerDate(variant.date_from)} – {offerDate(variant.date_to)}</>}
                 {!!variant.weekdays?.length && <> · {variant.weekdays.map((day) => weekdays[day]).join(", ")}</>}

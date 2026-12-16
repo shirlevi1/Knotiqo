@@ -133,6 +133,25 @@ DAY_ALIASES.update(zip(("monday", "tuesday", "wednesday", "thursday", "friday", 
 DAY_ALIASES.update(zip(("mon", "tue", "wed", "thu", "fri", "sat", "sun"), range(7), strict=True))
 
 
+def parse_weekdays(value):
+    aliases = {**DAY_ALIASES, **dict(zip("בגדהושא", range(7), strict=True))}
+    value = re.sub(r"[׳'״\x22.]", "", value)
+    value = re.sub(r"\b(?:בימים|ימים|ימי|ביום|יום)\b", "", value)
+    parts = re.split(r"[,;/&+]|\s+and\s+|\s+ו(?=\S)|\s+ו\s+", value, flags=re.I)
+    days = set()
+    for part in parts:
+        bounds = re.split(r"[-‐‑–—־]|\s+(?:עד|to)\s+", part)
+        values = [aliases.get(folded(bound)) for bound in bounds]
+        if None in values or len(values) > 2:
+            raise ValueError("invalid_weekday")
+        first = values[0]
+        if len(values) == 1:
+            days.add(first)
+        else:
+            days.update((first + step) % 7 for step in range((values[1] - first) % 7 + 1))
+    return sorted(days)
+
+
 def convert(key, cell, options=None):
     value, kind = clean(cell)
     if isinstance(options, dict):
@@ -142,10 +161,7 @@ def convert(key, cell, options=None):
             raise ValueError("invalid_choice")
         return choices[folded(value)]
     if key == "weekdays":
-        days = [DAY_ALIASES.get(folded(part)) for part in re.split(r"[,;/]+", value)]
-        if None in days:
-            raise ValueError("invalid_weekday")
-        return sorted(set(days))
+        return parse_weekdays(value)
     if key in {"proposal_date", "event_date", "date_from", "date_to", "deadline"}:
         try:
             return date.fromisoformat(value).isoformat()

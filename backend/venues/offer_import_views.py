@@ -8,7 +8,8 @@ from weddings.guest_exports import file_response
 from weddings.guest_import_views import guard_body
 from weddings.guest_workbook import MAX_UPLOAD, ImportIssue
 
-from .import_template import venue_template
+from .ai_import import SENSITIVE, interpret, reviewed_sheets, workbook_context
+from .import_template import SCHEMA, venue_template
 from .import_workbook import inspect, read_source
 from .offer_import import commit_import, digest, prepare_import
 from .views import VenueView
@@ -31,13 +32,16 @@ class VenueImportView(VenueView):
             return Response({"error": {"code": exc.code}}, status=exc.status, exception=True)
         return super().handle_exception(exc)
 
-    def workbook(self, request, allowed):
+    def upload(self, request, allowed):
         files = request.FILES.getlist("workbook")
         if set(request.data) - allowed - {"workbook"} or len(files) != 1 or any(
             len(request.data.getlist(key)) != 1 for key in request.data
         ):
             raise ImportIssue("invalid_upload")
-        return read_source(files[0])
+        return files[0]
+
+    def workbook(self, request, allowed):
+        return read_source(self.upload(request, allowed))
 
     def object(self, request, name):
         text = request.data.get(name, "{}")
@@ -68,6 +72,24 @@ class VenueImportView(VenueView):
         return config
 
 
+class VenueAIAnalyze(VenueImportView):
+    def post(self, request, wedding_id):
+        upload = self.upload(request, {"selection"})
+        selection = self.object(request, "selection")
+        sheets = selection.get("sheets")
+        if (selection.get("consent") is not True or not isinstance(sheets, list) or not 0 < len(sheets) <= 4
+                or any(not isinstance(name, str) or not name or SENSITIVE.search(name) for name in sheets)
+                or len(set(sheets)) != len(sheets)):
+            raise ImportIssue("ai_sheet", 422)
+        if not upload.name.lower().endswith(".xlsx") or not 0 < upload.size <= MAX_UPLOAD:
+            raise ImportIssue("unsupported_file", 422)
+        result = interpret(workbook_context(upload, sheets), request.user.pk, wedding_id)
+        return Response({**result, "schema": {
+            table: {key: label for key, label, *_ in columns if key not in {"venue_key", "offer_key"}}
+            for table, columns in SCHEMA.items()
+        }})
+
+
 class VenueImportInspect(VenueImportView):
     def post(self, request, wedding_id):
         sheets, official = self.workbook(request, set())
@@ -76,7 +98,7 @@ class VenueImportInspect(VenueImportView):
 
 class VenueImportPreview(VenueImportView):
     def post(self, request, wedding_id):
-        sheets, official = self.workbook(request, {"config"})
+        sheets, official = self.workbook(request, {"config", "review"})
         config = self.config(request, official)
         preview, _ = prepare_import(wedding_id, sheets, official, config)
         token = signing.dumps({
@@ -88,7 +110,7 @@ class VenueImportPreview(VenueImportView):
 
 class VenueImportConfirm(VenueImportView):
     def post(self, request, wedding_id):
-        sheets, official = self.workbook(request, {"config", "token", "decisions"})
+        sheets, official = self.workbook(request, {"config", "token", "decisions", "review"})
         config = self.config(request, official)
         decisions = self.object(request, "decisions")
         if set(decisions) - {"venues", "offers", "details"} or any(
@@ -109,6 +131,24 @@ class VenueImportConfirm(VenueImportView):
         return Response(commit_import(request.user, wedding_id, sheets, official, config, decisions, token["preview"]))
 
 
+class VenueAIReview:
+    def workbook(self, request, allowed):
+        if set(request.data) - allowed or any(len(request.data.getlist(key)) != 1 for key in request.data):
+            raise ImportIssue("invalid_options")
+        return reviewed_sheets(self.object(request, "review")), True
+
+
+class VenueAIPreview(VenueAIReview, VenueImportPreview):
+    pass
+
+
+class VenueAIConfirm(VenueAIReview, VenueImportConfirm):
+    pass
+
+
+venue_ai_analyze = guard_body(VenueAIAnalyze.as_view(), MAX_BODY)
+venue_ai_preview = guard_body(VenueAIPreview.as_view(), MAX_BODY)
+venue_ai_confirm = guard_body(VenueAIConfirm.as_view(), MAX_BODY)
 venue_import_inspect = guard_body(VenueImportInspect.as_view(), MAX_BODY)
 venue_import_preview = guard_body(VenueImportPreview.as_view(), MAX_BODY)
 venue_import_confirm = guard_body(VenueImportConfirm.as_view(), MAX_BODY)

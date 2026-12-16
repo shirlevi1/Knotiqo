@@ -1,3 +1,4 @@
+import { rateLabel } from "./venueRateLabels";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import {
     formatVenueMoney, venuesApi, VenueApiError, type ComparedQuote, type ComparisonScenario, type Venue,
@@ -272,11 +273,11 @@ export default function VenueComparison({ weddingId, entries, onClose }: {
                                             </option>)}
                                         </select>
                                     </label>
-                                    {!!offer?.pricing?.variants?.length && <label className="ui-field">חלופת מחיר
+                                    {!!offer?.pricing?.variants?.length && <label className="ui-field">תעריף
                                         <select className="ui-input" value={slot.rate} onChange={(event) => updateSlot(index, { rate: event.target.value })}>
                                             <option value="">לפי תנאי ההצעה והתרחיש</option>
                                             {offer.pricing.variants.map((rate, position) => <option key={position} value={position}
-                                                disabled={!tierAvailable(rate, offer.minimum_guests, guests)}>{rate.label}</option>)}
+                                                disabled={!tierAvailable(rate, offer.minimum_guests, guests)}>{rateLabel(rate)}</option>)}
                                         </select>
                                     </label>}
                                     {offer?.service_items?.map((item, position) => item.status === "optional" && item.price != null

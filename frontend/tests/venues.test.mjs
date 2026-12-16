@@ -575,7 +575,7 @@ test("edits structured terms and copies, prefers and archives independent offers
     await click("הוספת הצעת מחיר");
     await click("הוספת פריט");
     await click("הוספת שאלה");
-    await click("הוספת חלופת מחיר");
+    await click("הוספת תעריף");
     const form = container.querySelector("form");
     const setField = (suffix, value) => {
         const input = [...form.elements].find((item) => item.name?.endsWith(suffix));
@@ -669,6 +669,94 @@ test("keeps other venues usable and preserves editor input after a scoped 404", 
     await save({ title: "טיוטה שנשארת פתוחה" });
     assert.match(container.querySelector('form [role="alert"]').textContent, /אינם זמינים בחתונה הזו/);
     assert.equal(container.querySelector("form").elements.namedItem("title").value, "טיוטה שנשארת פתוחה");
+});
+
+test("smart Excel requires consent, displays provenance and submits only reviewed edits", async (t) => {
+    const endpoints = [];
+    mockApi(t, (url, _method, options) => {
+        if (!url.includes("/import/")) return;
+        const endpoint = url.split("/").at(-2);
+        endpoints.push(endpoint);
+        if (endpoint === "inspect") return Response.json({ official: false, worksheets: [{ name: "Rates", columns: [], suggested: {}, wide: false }] });
+        if (endpoint === "analyze") {
+            assert.deepEqual(JSON.parse(options.body.get("selection")), { sheets: ["Rates"], consent: true });
+            return Response.json({ schema: { "אולמות": { name: "שם האולם" } }, questions: [],
+                rows: [{ table: "אולמות", venue_key: "v", offer_key: "", fields: {
+                    name: { value: "Original", source: "Original", sheet: "Rates", cell: "A1", status: "direct", explanation: "" },
+                } }] });
+        }
+        assert.equal(options.body.get("workbook"), null);
+        const review = JSON.parse(options.body.get("review"));
+        assert.equal(review.rows[0].fields.name, "Corrected");
+        if (endpoint === "preview") return Response.json({ token: "signed", venues: [], issues: [], skipped_sheets: [], skipped_fields: [] });
+        assert.equal(options.body.get("token"), "signed");
+        return Response.json({ venues_created: 1, offers_created: 0, offers_updated: 0 });
+    });
+    await render();
+    await click("ייבוא חכם עם AI");
+    for (let attempt = 0; !container.querySelector(".venue-import-wizard") && attempt < 30; attempt += 1) {
+        await act(() => new Promise((resolve) => setTimeout(resolve, 10)));
+    }
+    const wizard = container.querySelector(".venue-import-wizard");
+    const file = wizard.querySelector('input[type="file"]');
+    Object.defineProperty(file, "files", { value: [new dom.window.File(["fixture"], "venues.xlsx")] });
+    await act(() => file.dispatchEvent(new window.Event("change", { bubbles: true })));
+    const submit = () => act(() => wizard.dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true })));
+    await submit();
+    await submit();
+    assert.deepEqual(endpoints, ["inspect"]);
+    const checks = wizard.querySelectorAll('input[type="checkbox"]');
+    await act(() => checks[0].click());
+    await act(() => checks[1].click());
+    await submit();
+    assert.match(wizard.textContent, /Rates!A1/);
+    const field = [...wizard.querySelectorAll("input")].find((node) => node.value === "Original");
+    await act(() => {
+        Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value").set.call(field, "Corrected");
+        field.dispatchEvent(new window.Event("input", { bubbles: true }));
+    });
+    const approval = [...wizard.querySelectorAll('input[type="checkbox"]')].at(-1);
+    await act(() => approval.click());
+    await submit();
+    assert.deepEqual(endpoints, ["inspect", "analyze", "preview"]);
+    await submit();
+    assert.deepEqual(endpoints, ["inspect", "analyze", "preview", "confirm"]);
+});
+
+test("compares imported seasonal rates on the selected venue page", async (t) => {
+    quotes = [{ ...quote(1), title: "הצעת בדיקה", pricing: { variants: [
+        { label: "חלופה 1", season: "חורף", weekdays: [6, 0, 1, 2], adult_price: "300.00", min_guests: 120 },
+        { label: "חלופה 2", season: "קיץ", weekdays: [3], adult_price: "350.00" },
+    ] } }];
+    mockApi(t, (url) => {
+        if (!url.endsWith("/venues/1/rates/")) return;
+        return Response.json({ expected_guests: 100, rates: [
+            { quote_id: 1, variant_index: 0, minimum_guests: 120, below_minimum: true, price_per_guest: "300.00",
+                applicable: true, estimated: false, issues: [], charges: [{ name: "חיוב עונתי", applicability: "required", amount: "500.00" }],
+                total_cost: "36500.00", effective_cost: "365.00", difference: "0.00" },
+            { quote_id: 1, variant_index: 1, minimum_guests: 100, below_minimum: false, price_per_guest: "350.00",
+                applicable: true, estimated: false, issues: ["charge_scope"], charges: [], total_cost: null, known_subtotal: "35000.00" },
+        ] });
+    });
+    await render();
+    await click("פרטים והצעות מחיר");
+    for (let attempt = 0; !container.querySelector('[aria-label="תמחור האולם"]') && attempt < 30; attempt += 1) {
+        await act(() => new Promise((resolve) => setTimeout(resolve, 10)));
+    }
+    const section = container.querySelector('[aria-label="תמחור האולם"]');
+    assert.match(section.textContent, /חורף · ראשון–רביעי/);
+    assert.doesNotMatch(section.textContent, /חלופה 1/);
+    await click("השוואת תעריפים באולם", section);
+    assert.equal(section.querySelector('input[type="number"]').value, "100");
+    assert.match(section.textContent, /נמוך מהמינימום/);
+    assert.match(section.textContent, /אומדן חלקי/);
+    assert.match(section.textContent, /חיוב עונתי/);
+    assert.match(section.textContent, /365\.00/);
+    await selectOption(section.querySelector("select"), "קיץ");
+    const results = section.querySelector("ul.venue-quote-list");
+    assert.match(results.textContent, /קיץ · חמישי/);
+    assert.doesNotMatch(results.textContent, /חורף/);
+    assert.ok(container.querySelector("#venue-detail-title"));
 });
 
 test("maps an Excel worksheet, reviews choices, and confirms separately", async (t) => {

@@ -2,6 +2,7 @@ from copy import deepcopy
 from io import BytesIO
 
 from django.db import DatabaseError, IntegrityError, transaction
+from django.db.models import Sum
 from django.shortcuts import get_object_or_404
 from django.utils.decorators import method_decorator
 from django.views.decorators.cache import never_cache
@@ -13,12 +14,14 @@ from rest_framework.parsers import JSONParser
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
+from weddings.models import Guest
+
 from .image_previews import PreviewError, consume_selection, create_preview, unavailable
 from .serializers import (
     SaveVenueImagesSerializer, VenueComparisonSerializer, VenueImageSerializer, VenueMetadataPreviewSerializer,
     VenueQuoteSerializer, VenueSerializer,
 )
-from .services import append_images, compare_quotes_for_user, quotes_for_user, venues_for_user
+from .services import append_images, compare_quotes_for_user, compare_venue_rates, quotes_for_user, venues_for_user
 
 
 @method_decorator(never_cache, name="dispatch")
@@ -53,6 +56,25 @@ class VenueList(VenueView, ListCreateAPIView):
 class VenueDetail(VenueView, RetrieveUpdateDestroyAPIView):
     lookup_url_kwarg = "venue_id"
     http_method_names = ["get", "patch", "delete", "head", "options"]
+
+
+class VenueRateComparison(VenueView):
+    http_method_names = ["get", "head", "options"]
+
+    def get(self, request, wedding_id, venue_id):
+        venue = get_object_or_404(self.get_queryset().prefetch_related(None), pk=venue_id)
+        expected = request.query_params.get("guests")
+        if expected is None:
+            expected = Guest.objects.filter(wedding_id=wedding_id, is_archived=False).aggregate(
+                guests=Sum("party_size"),
+            )["guests"]
+        elif not expected.isascii() or not expected.isdecimal() or len(expected) > 9 or int(expected) < 1:
+            raise ParseError("Expected guests must be a positive integer.")
+        if expected is None:
+            return Response({"expected_guests": None, "rates": []})
+        expected = int(expected)
+        quotes = venue.quotes.filter(is_archived=False).order_by("pk")
+        return Response({"expected_guests": expected, "rates": compare_venue_rates(quotes, expected)})
 
 
 class VenueComparisonJSONParser(JSONParser):
